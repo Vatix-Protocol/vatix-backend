@@ -84,6 +84,30 @@ describe("backoffMs", () => {
       expect(delay).toBeLessThanOrEqual(capped);
     }
   });
+
+  it("holds the documented equal-jitter contract (#1624)", () => {
+    // Equal jitter: deterministic half + randomised half, so the delay lands in
+    // [capped/2, capped] and never exceeds the max. Whole milliseconds only.
+    for (const attempts of [0, 1, 2, 5, 10, 20]) {
+      const capped = Math.min(BASE_BACKOFF_MS * 2 ** attempts, MAX_BACKOFF_MS);
+      const low = backoffMs(attempts, () => 0);
+      const high = backoffMs(attempts, () => 1);
+      const mid = backoffMs(attempts, () => 0.3);
+
+      expect(low).toBe(capped / 2);
+      expect(high).toBe(capped);
+      expect(mid).toBeGreaterThanOrEqual(capped / 2);
+      expect(mid).toBeLessThanOrEqual(capped);
+      expect(Number.isInteger(mid)).toBe(true);
+      expect(mid).toBeLessThanOrEqual(MAX_BACKOFF_MS);
+    }
+
+    // The deterministic half grows monotonically in expectation (exponential),
+    // until the cap is reached.
+    expect(backoffMs(0, () => 0)).toBeLessThan(backoffMs(1, () => 0));
+    expect(backoffMs(1, () => 0)).toBeLessThan(backoffMs(2, () => 0));
+    expect(backoffMs(10, () => 0)).toBe(backoffMs(20, () => 0));
+  });
 });
 
 describe("outbox threshold configuration", () => {
