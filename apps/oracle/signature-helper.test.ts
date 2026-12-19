@@ -6,6 +6,7 @@ import {
   buildResolutionMessage,
   LegacySignatureRejectedError,
   CURRENT_SIGNATURE_VERSION,
+  isStellarSecretKey,
 } from "./signature-helper.js";
 import type {
   ResolutionPayload,
@@ -336,5 +337,20 @@ describe("known-answer vectors (#1148)", () => {
     };
 
     expect(verifyResolutionReport(legacyReport)).toBe(true);
+
+describe("isStellarSecretKey", () => {
+  it("returns true for a Stellar secret key (strkey S…)", () => {
+    const keypair = Keypair.random();
+    expect(isStellarSecretKey(keypair.secret())).toBe(true);
+  });
+
+  it("returns false for values that are not a Stellar secret key (failure path)", () => {
+    const keypair = Keypair.random();
+    expect(isStellarSecretKey(keypair.publicKey())).toBe(false); // G… public key
+    expect(isStellarSecretKey("not-a-secret")).toBe(false);
+    expect(isStellarSecretKey("")).toBe(false);
+    expect(isStellarSecretKey(null)).toBe(false);
+    expect(isStellarSecretKey(undefined)).toBe(false);
+
   });
 });
