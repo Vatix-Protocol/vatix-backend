@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import fastify from "fastify";
-import positionsRouter from "./positions";
+import positionsRouter, { computeRealizedPnl } from "./positions";
 import { errorHandler } from "../middleware/errorHandler";
 
 // Default mock: one open position, one settled position
@@ -298,5 +298,21 @@ describe("Positions Route", () => {
     expect(response.statusCode).toBe(400);
     const body = JSON.parse(response.body);
     expect(body.error).toContain("params/wallet");
+  });
+});
+
+describe("computeRealizedPnl (#1627)", () => {
+  it("computes realized PnL in integer stroops and formats to 8 decimals", () => {
+    // YES won: payout = winning YES shares * 1 - lockedCollateral.
+    expect(computeRealizedPnl(100, 0, "60.00000000", true)).toBe("40.00000000");
+
+    // NO won: payout = winning NO shares * 1 - lockedCollateral.
+    expect(computeRealizedPnl(50, 10, "25.50000000", false)).toBe("-15.50000000");
+
+    // Losing outcome pays 0, so PnL is -lockedCollateral.
+    expect(computeRealizedPnl(0, 25, "10.00000000", true)).toBe("-10.00000000");
+
+    // 8-decimal fixed-point formatting is preserved.
+    expect(computeRealizedPnl(1, 0, "0.30000000", true)).toBe("0.70000000");
   });
 });

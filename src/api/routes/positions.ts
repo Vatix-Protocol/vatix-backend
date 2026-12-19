@@ -73,7 +73,7 @@ interface GetWalletPositionsQuery {
  * Precision: all arithmetic is done in integer stroops (1e8) to avoid
  * floating-point drift, then formatted back to 8 decimal places.
  */
-function computeRealizedPnl(
+export function computeRealizedPnl(
   yesShares: number,
   noShares: number,
   lockedCollateralStr: string,
