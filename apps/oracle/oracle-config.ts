@@ -313,7 +313,7 @@ export function loadOracleConfig(env: Env = process.env): OracleConfig {
  * key throws `ORACLE_CONFIG_INVALID_SECRET`. The key value is never included
  * in error messages.
  */
-function resolveSignerKey(
+export function resolveSignerKey(
   rawSecretKey: string | undefined,
   requireSecretKey: boolean,
   correlationId: string

@@ -83,7 +83,7 @@ const STELLAR_RPC_RETRY_CONFIG = {
  * instant it's known (before polling for confirmation), then polls until
  * confirmed or definitively failed.
  */
-async function broadcastAndConfirm(
+export async function broadcastAndConfirm(
   report: SignedResolutionReport,
   payloadHash: string,
   attempts: number,
