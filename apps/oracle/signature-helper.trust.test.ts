@@ -17,6 +17,7 @@ import {
   resolveTrustedSignerPublicKey,
   isStellarPublicKey,
   isStellarSecretKey,
+  newSignatureCorrelationId,
   OracleSignatureError,
   ORACLE_SIGNATURE_ERROR_CODES,
   MAX_MARKET_ID_LENGTH,
@@ -301,5 +302,22 @@ describe("verifyResolutionReport signer pinning (#1113)", () => {
     }
 
     expect(message).not.toContain(oracleKeypair.secret());
+  });
+});
+
+describe("newSignatureCorrelationId (#1637)", () => {
+  it("returns an opaque per-operation correlation id and never a secret", () => {
+    const id = newSignatureCorrelationId();
+
+    // Correlation id for one signature operation (#1113) — never a secret.
+    expect(typeof id).toBe("string");
+    expect(id).toMatch(/^osig_[a-z0-9]+_[a-z0-9]+$/);
+    expect(id).not.toContain(oracleKeypair.secret());
+    expect(id).not.toContain(ORACLE_PUBLIC_KEY);
+
+    // One operation gets its own id.
+    const other = newSignatureCorrelationId();
+    expect(other).toMatch(/^osig_[a-z0-9]+_[a-z0-9]+$/);
+    expect(other).not.toBe(id);
   });
 });
