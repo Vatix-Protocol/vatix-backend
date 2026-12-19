@@ -95,6 +95,13 @@ describe("strkey helpers", () => {
     expect(isStellarSecretKey("secret123")).toBe(false);
     expect(isStellarPublicKey(oracleKeypair.secret())).toBe(false);
   });
+
+  it("isStellarPublicKey is true only for a Stellar account id (strkey G…)", () => {
+    expect(isStellarPublicKey(ORACLE_PUBLIC_KEY)).toBe(true);
+    // Failure path: a value that is not a Stellar account id must not qualify.
+    expect(isStellarPublicKey(undefined)).toBe(false);
+    expect(isStellarPublicKey(oracleKeypair.secret())).toBe(false);
+  });
 });
 
 describe("trusted signer resolution (#1113)", () => {
