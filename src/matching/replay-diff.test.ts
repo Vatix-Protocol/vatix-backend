@@ -245,4 +245,65 @@ describe("buildDivergenceReport", () => {
 
     expect(report.cancelAmbiguities).toEqual([]);
   });
+  it("keeps cancel ambiguities separate from hard divergences when both are present", () => {
+    const { events, ledgerOrders, ledgerTrades } = baseCorpus();
+    const replay = replayEvents(marketId, outcome, events);
+
+    const corruptedOrders = ledgerOrders.map((o) =>
+      o.id === "maker-1" ? { ...o, filledQuantity: 90 } : o
+    );
+
+    const report = buildDivergenceReport({
+      marketId,
+      outcome,
+      asOf: new Date("2026-01-01T00:00:00.000Z"),
+      ledgerOrders: corruptedOrders,
+      ledgerTrades,
+      replay,
+      cancelAmbiguities: ["taker-1"],
+    });
+
+    // The hard divergence is still flagged...
+    expect(report.hasDivergence).toBe(true);
+    expect(report.orderMismatches.map((m) => m.orderId)).toEqual(
+      expect.arrayContaining(["maker-1"])
+    );
+    // ...the approximated cancel is listed only under cancelAmbiguities...
+    expect(report.cancelAmbiguities).toEqual(["taker-1"]);
+    expect(report.orderMismatches.map((m) => m.orderId)).not.toContain("taker-1");
+    expect(report.missingOrderIds).not.toContain("taker-1");
+    expect(report.extraOrderIds).not.toContain("taker-1");
+    // ...and the hard divergence never leaks into the ambiguity list.
+    expect(report.cancelAmbiguities).not.toContain("maker-1");
+    expect(report.asOf).toBe("2026-01-01T00:00:00.000Z");
+  });
+
+  it("compares against an optional Redis snapshot and stays clean when depth matches", () => {
+    const { events, ledgerOrders, ledgerTrades } = baseCorpus();
+    const replay = replayEvents(marketId, outcome, events);
+
+    const report = buildDivergenceReport({
+      marketId,
+      outcome,
+      asOf: new Date(),
+      ledgerOrders,
+      ledgerTrades,
+      replay,
+      redisSnapshot: { bids: [], asks: [{ price: 0.4, quantity: 40 }] },
+    });
+
+    expect(report.depthDeltas).toEqual([]);
+    expect(report.hasDivergence).toBe(false);
+
+    const noSnapshot = buildDivergenceReport({
+      marketId,
+      outcome,
+      asOf: new Date(),
+      ledgerOrders,
+      ledgerTrades,
+      replay,
+      redisSnapshot: null,
+    });
+    expect(noSnapshot.depthDeltas).toEqual([]);
+  });
 });
