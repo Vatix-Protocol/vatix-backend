@@ -14,7 +14,7 @@ const API_KEY_HEADER = "x-api-key";
  * Missing or invalid keys return 401. Comparison uses crypto.timingSafeEqual to prevent
  * timing attacks.
  */
-function timingSafeCompare(a: string, b: string): boolean {
+export function timingSafeCompare(a: string, b: string): boolean {
   // Hash both inputs to fixed-length SHA-256 digests before the constant-time
   // comparison. A raw length check would short-circuit timingSafeEqual for
   // inputs of different lengths and leak key-length information via timing.
