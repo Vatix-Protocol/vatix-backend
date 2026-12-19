@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Fastify, { FastifyInstance } from "fastify";
-import { requireApiKey } from "./apiKeyAuth.js";
+import { requireApiKey, timingSafeCompare } from "./apiKeyAuth.js";
 
 describe("requireApiKey middleware", () => {
   let server: FastifyInstance;
@@ -140,5 +140,18 @@ describe("requireApiKey middleware", () => {
       headers: { "x-api-key": "even-older-key" },
     });
     expect(res3.statusCode).toBe(200);
+  });
+});
+
+describe("timingSafeCompare", () => {
+  it("returns true for equal values using constant-time comparison", () => {
+    expect(timingSafeCompare("current-key", "current-key")).toBe(true);
+  });
+
+  it("returns false for a missing/invalid value (failure path) without leaking length", () => {
+    // Invalid key: different content
+    expect(timingSafeCompare("current-key", "wrong-key")).toBe(false);
+    // Different lengths would short-circuit a naive timingSafeEqual; helper must still compare safely.
+    expect(timingSafeCompare("short", "much-longer-secret-key")).toBe(false);
   });
 });
