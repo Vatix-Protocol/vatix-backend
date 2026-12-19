@@ -285,7 +285,7 @@ function legacyCanonicalise(payload: ResolutionPayload): string {
  * Keys inside the payload are listed explicitly so the same data always
  * serialises identically.
  */
-function canonicalise(
+export function canonicalise(
   payload: ResolutionPayload,
   networkPassphrase: string
 ): string {

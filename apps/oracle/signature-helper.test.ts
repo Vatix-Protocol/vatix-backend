@@ -3,6 +3,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import {
   signResolutionReport,
   verifyResolutionReport,
+  canonicalise,
   LegacySignatureRejectedError,
   OracleSignatureError,
   CURRENT_SIGNATURE_VERSION,
@@ -43,6 +44,39 @@ const basePayload: ResolutionPayload = {
   outcome: true,
   timestamp: "2026-01-01T00:00:00.000Z",
 };
+
+describe("canonicalise (#1621)", () => {
+  it("produces a deterministic, domain- and network-separated canonical string with explicit payload keys", () => {
+    const passphrase = "Test SDF Network ; September 2015";
+    const a = canonicalise(basePayload, passphrase);
+    const b = canonicalise({ ...basePayload }, passphrase);
+
+    expect(a).toBe(b);
+    expect(a).toBe(
+      JSON.stringify({
+        domain: "vatix.oracle-resolution.v1",
+        network: passphrase,
+        payload: {
+          marketId: basePayload.marketId,
+          outcome: basePayload.outcome,
+          timestamp: basePayload.timestamp,
+        },
+      })
+    );
+
+    // Different network passphrase => different signed bytes (prevents cross-network replay).
+    const mainnet = canonicalise(
+      basePayload,
+      "Public Global Stellar Network ; September 2015"
+    );
+    expect(mainnet).not.toBe(a);
+
+    // Domain tag is embedded (prevents cross-domain replay).
+    const parsed = JSON.parse(a) as { domain: string; network: string; payload: unknown };
+    expect(parsed.domain).toBe("vatix.oracle-resolution.v1");
+    expect(parsed.network).toBe(passphrase);
+  });
+});
 
 describe("signResolutionReport", () => {
   it("returns a report with payload, signature, and publicKey", () => {
