@@ -328,4 +328,33 @@ describe("signature envelope versioning (#993)", () => {
       expect.objectContaining({ event: "oracle.legacy_signature_verified" })
     );
   });
+
+  it("holds legacy version rejection/flag contract (#1622)", () => {
+    const legacy = signLegacyReport(basePayload, testKeypair);
+
+    // Legacy (v1/missing version) is rejected outright by default (fail closed).
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv(
+      "SOROBAN_NETWORK_PASSPHRASE",
+      "Public Global Stellar Network ; September 2015"
+    );
+    vi.stubEnv("ORACLE_ALLOW_LEGACY_SIGNATURES", undefined);
+    expect(() =>
+      verifyResolutionReport(legacy, undefined, {
+        expectedPublicKey: testKeypair.publicKey(),
+      })
+    ).toThrow(LegacySignatureRejectedError);
+
+    // Outside production with the explicit migration flag, the pre-#978
+    // canonical is verified (never a silent fallback).
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("ORACLE_ALLOW_LEGACY_SIGNATURES", "true");
+    expect(
+      verifyResolutionReport(legacy, undefined, {
+        expectedPublicKey: testKeypair.publicKey(),
+      })
+    ).toBe(true);
+    expect(warn).toHaveBeenCalled();
+  });
 });
