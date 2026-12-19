@@ -124,6 +124,13 @@ describe("strkey helpers", () => {
     expect(isStellarSecretKey("secret123")).toBe(false);
     expect(isStellarPublicKey(oracleKeypair.secret())).toBe(false);
   });
+
+  it("isStellarPublicKey is true only for a Stellar account id (strkey G…)", () => {
+    expect(isStellarPublicKey(ORACLE_PUBLIC_KEY)).toBe(true);
+    // Failure path: a value that is not a Stellar account id must not qualify.
+    expect(isStellarPublicKey(undefined)).toBe(false);
+    expect(isStellarPublicKey(oracleKeypair.secret())).toBe(false);
+  });
 });
 
 describe("trusted signer resolution (#1113)", () => {
@@ -132,6 +139,23 @@ describe("trusted signer resolution (#1113)", () => {
     expect(
       resolveTrustedSignerPublicKey({ ORACLE_SIGNER_PUBLIC_KEY: " " })
     ).toBeUndefined();
+  });
+
+  it("resolves the pinned signer or fails on a non-Stellar account id (documented contract)", () => {
+    // Unset resolves to undefined — caller decides whether that is fatal.
+    expect(resolveTrustedSignerPublicKey({})).toBeUndefined();
+
+    // A valid pinned Stellar account id is returned.
+    expect(
+      resolveTrustedSignerPublicKey({
+        ORACLE_SIGNER_PUBLIC_KEY: ORACLE_PUBLIC_KEY,
+      })
+    ).toBe(ORACLE_PUBLIC_KEY);
+
+    // Failure path: a set but invalid value throws (must not silently disable pinning).
+    expect(() =>
+      resolveTrustedSignerPublicKey({ ORACLE_SIGNER_PUBLIC_KEY: "not-a-key" })
+    ).toThrow(OracleSignatureError);
   });
 
   it("returns a valid pinned signer", () => {

@@ -141,7 +141,7 @@ interface RawOrder {
   status: string;
 }
 
-function buildReplayEvents(
+export function buildReplayEvents(
   ordersRaw: RawOrder[],
   trades: Array<LedgerTrade & { tradedAt: Date }>
 ): { events: ReplayEvent[]; ambiguous: string[] } {

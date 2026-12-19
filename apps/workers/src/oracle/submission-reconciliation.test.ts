@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createHash } from "node:crypto";
 
 vi.mock("@stellar/stellar-sdk", () => ({
   rpc: {
@@ -53,6 +54,33 @@ describe("computePayloadHash", () => {
 
     expect(a).toBe(b);
     expect(a).not.toBe(c);
+  });
+
+  it("returns a 64-char lowercase sha256 hex digest of the JSON-serialised payload", () => {
+    const payload = { marketId: "m1", outcome: true, timestamp: "t1" };
+    const hash = computePayloadHash(payload);
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(hash).toBe(
+      createHash("sha256").update(JSON.stringify(payload)).digest("hex")
+    );
+  });
+
+  it("hashes retries/redeliveries of the same stable payload to the same key", () => {
+    const build = () => ({ marketId: "m1", outcome: true, timestamp: "2026-01-01T00:00:00.000Z" });
+    const keys = new Set(Array.from({ length: 5 }, () => computePayloadHash(build())));
+    expect(keys.size).toBe(1);
+  });
+
+  it("does not dedupe when a per-attempt wall-clock timestamp is minted (why the payload must be stable)", () => {
+    const first = computePayloadHash({ marketId: "m1", outcome: true, timestamp: "2026-01-01T00:00:00.000Z" });
+    const retry = computePayloadHash({ marketId: "m1", outcome: true, timestamp: "2026-01-01T00:00:01.000Z" });
+    expect(first).not.toBe(retry);
+  });
+
+  it("is deterministic for primitive and nested payloads", () => {
+    expect(computePayloadHash("x")).toBe(computePayloadHash("x"));
+    expect(computePayloadHash({ a: { b: [1, 2] } })).toBe(computePayloadHash({ a: { b: [1, 2] } }));
+    expect(computePayloadHash({ a: { b: [1, 2] } })).not.toBe(computePayloadHash({ a: { b: [2, 1] } }));
   });
 });
 
