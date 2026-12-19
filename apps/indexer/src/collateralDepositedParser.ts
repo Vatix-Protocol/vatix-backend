@@ -100,7 +100,7 @@ function toBigInt(
  * mismatch would only surface later — e.g. as a DB error or, worse, a
  * silently truncated amount — far from the event that caused it.
  */
-function validateCollateralScale(
+export function validateCollateralScale(
   amountRaw: bigint,
   eventId: string,
   options?: { telemetry?: Telemetry; correlationId?: string }
