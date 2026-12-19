@@ -78,6 +78,31 @@ describe("createTimeoutSignal", () => {
 
     expect(signal.aborted).toBe(false);
   });
+
+  it("holds the documented timeout/combination contract (#1636)", () => {
+    vi.useFakeTimers();
+    try {
+      // Triggers after the specified timeout.
+      const { signal, clear } = createTimeoutSignal(50);
+      expect(signal.aborted).toBe(false);
+      vi.advanceTimersByTime(50);
+      expect(signal.aborted).toBe(true);
+      expect(signal.reason).toBeInstanceOf(Error);
+      expect((signal.reason as Error).message).toContain("50ms");
+      clear();
+
+      // Combines with an existing signal if provided (already aborted).
+      const already = new AbortController();
+      const reason = new Error("already aborted");
+      already.abort(reason);
+      const combined = createTimeoutSignal(1000, already.signal);
+      expect(combined.signal.aborted).toBe(true);
+      expect(combined.signal.reason).toBe(reason);
+      combined.clear();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("withTimeout", () => {
