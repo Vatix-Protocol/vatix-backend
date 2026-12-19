@@ -130,6 +130,31 @@ describe("POST /v1/resolutions/:id/challenge", () => {
     expect(body.status).toBe("ILLEGAL_TRANSITION");
   });
 
+  it("returns 409 when candidate is already challenged (comment contract)", async () => {
+    const market = await testUtils.createTestMarket({ status: "RESOLVED" });
+
+    const candidate = await prisma.resolutionCandidate.create({
+      data: {
+        marketId: market.id,
+        proposedOutcome: true,
+        status: "CHALLENGED",
+        operatorAddress: address,
+        createdAt: new Date(),
+      },
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/v1/resolutions/${candidate.id}/challenge`,
+      headers: await authHeaders({}),
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(409);
+    const body = JSON.parse(res.body);
+    expect(body.status).toBe("ILLEGAL_TRANSITION");
+  });
+
   it("returns 400 when challenge window is closed", async () => {
     const market = await testUtils.createTestMarket({ status: "RESOLVED" });
 
