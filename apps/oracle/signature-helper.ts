@@ -91,7 +91,7 @@ export type OracleSignatureErrorCode =
   (typeof ORACLE_SIGNATURE_ERROR_CODES)[keyof typeof ORACLE_SIGNATURE_ERROR_CODES];
 
 /** Correlation id for one signature operation (#1113) — never a secret. */
-function newSignatureCorrelationId(): string {
+export function newSignatureCorrelationId(): string {
   return `osig_${Date.now().toString(36)}_${Math.random()
     .toString(36)
     .slice(2, 10)}`;

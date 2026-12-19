@@ -17,6 +17,7 @@ import {
   resolveTrustedSignerPublicKey,
   isStellarPublicKey,
   isStellarSecretKey,
+  newSignatureCorrelationId,
   OracleSignatureError,
   ORACLE_SIGNATURE_ERROR_CODES,
   MAX_MARKET_ID_LENGTH,
@@ -81,6 +82,34 @@ describe("payload validation (#1113)", () => {
     expect(() =>
       signResolutionReport({ ...payload, marketId: "" }, oracleKeypair.secret())
     ).toThrow(OracleSignatureError);
+  });
+
+  it("holds the documented fail-closed contract (#1638)", () => {
+    // Valid payload passes.
+    expect(() => assertValidResolutionPayload(payload)).not.toThrow();
+
+    // Named failure paths from the comment: empty market id, non-boolean outcome,
+    // unparseable timestamp — rejected before any key material is touched.
+    const invalid: Array<[string, ResolutionPayload]> = [
+      ["empty market id", { ...payload, marketId: "" }],
+      [
+        "non-boolean outcome",
+        { ...payload, outcome: "yes" as unknown as boolean },
+      ],
+      ["unparseable timestamp", { ...payload, timestamp: "not-a-date" }],
+    ];
+
+    for (const [_name, bad] of invalid) {
+      try {
+        assertValidResolutionPayload(bad);
+        throw new Error("expected assertValidResolutionPayload to throw");
+      } catch (err) {
+        expect(err).toBeInstanceOf(OracleSignatureError);
+        expect((err as OracleSignatureError).code).toBe(
+          ORACLE_SIGNATURE_ERROR_CODES.ORACLE_SIGNATURE_INVALID_PAYLOAD
+        );
+      }
+    }
   });
 });
 
@@ -301,5 +330,22 @@ describe("verifyResolutionReport signer pinning (#1113)", () => {
     }
 
     expect(message).not.toContain(oracleKeypair.secret());
+  });
+});
+
+describe("newSignatureCorrelationId (#1637)", () => {
+  it("returns an opaque per-operation correlation id and never a secret", () => {
+    const id = newSignatureCorrelationId();
+
+    // Correlation id for one signature operation (#1113) — never a secret.
+    expect(typeof id).toBe("string");
+    expect(id).toMatch(/^osig_[a-z0-9]+_[a-z0-9]+$/);
+    expect(id).not.toContain(oracleKeypair.secret());
+    expect(id).not.toContain(ORACLE_PUBLIC_KEY);
+
+    // One operation gets its own id.
+    const other = newSignatureCorrelationId();
+    expect(other).toMatch(/^osig_[a-z0-9]+_[a-z0-9]+$/);
+    expect(other).not.toBe(id);
   });
 });
