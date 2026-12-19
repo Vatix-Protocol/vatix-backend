@@ -314,7 +314,7 @@ async function createOrders(
  *   isSettled        → is_settled        (Boolean) — true only for RESOLVED
  *                      markets; CANCELLED markets are not settled.
  */
-async function createPositions(
+export async function createPositions(
   prisma: PrismaClient,
   markets: { id: string; status: string }[]
 ) {
