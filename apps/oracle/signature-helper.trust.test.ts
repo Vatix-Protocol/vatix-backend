@@ -83,6 +83,34 @@ describe("payload validation (#1113)", () => {
       signResolutionReport({ ...payload, marketId: "" }, oracleKeypair.secret())
     ).toThrow(OracleSignatureError);
   });
+
+  it("holds the documented fail-closed contract (#1638)", () => {
+    // Valid payload passes.
+    expect(() => assertValidResolutionPayload(payload)).not.toThrow();
+
+    // Named failure paths from the comment: empty market id, non-boolean outcome,
+    // unparseable timestamp — rejected before any key material is touched.
+    const invalid: Array<[string, ResolutionPayload]> = [
+      ["empty market id", { ...payload, marketId: "" }],
+      [
+        "non-boolean outcome",
+        { ...payload, outcome: "yes" as unknown as boolean },
+      ],
+      ["unparseable timestamp", { ...payload, timestamp: "not-a-date" }],
+    ];
+
+    for (const [_name, bad] of invalid) {
+      try {
+        assertValidResolutionPayload(bad);
+        throw new Error("expected assertValidResolutionPayload to throw");
+      } catch (err) {
+        expect(err).toBeInstanceOf(OracleSignatureError);
+        expect((err as OracleSignatureError).code).toBe(
+          ORACLE_SIGNATURE_ERROR_CODES.ORACLE_SIGNATURE_INVALID_PAYLOAD
+        );
+      }
+    }
+  });
 });
 
 describe("strkey helpers", () => {
