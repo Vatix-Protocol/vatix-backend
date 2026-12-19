@@ -1,12 +1,22 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { FastifyRequest, FastifyReply } from "fastify";
-import { admissionControl } from "./admissionControl.js";
+import {
+  admissionControl,
+  clearShedMarkets,
+  updateMarketShedState,
+} from "./admissionControl.js";
 import { lagDetector } from "../../services/lag-detector.js";
 
-const mockRequest = (url: string, method: string = "POST"): FastifyRequest =>
+const mockRequest = (
+  url: string,
+  method: string = "POST",
+  opts: { body?: unknown; params?: unknown } = {}
+): FastifyRequest =>
   ({
     url,
     method,
+    body: opts.body,
+    params: opts.params,
   }) as FastifyRequest;
 
 const mockReply = (): FastifyReply =>
@@ -23,8 +33,26 @@ vi.mock("../../services/lag-detector.js", () => ({
 }));
 
 describe("admissionControl middleware", () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalShed = process.env.PER_MARKET_SHED_THRESHOLD;
+  const originalRecovery = process.env.PER_MARKET_RECOVERY_THRESHOLD;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    clearShedMarkets();
+    process.env.NODE_ENV = originalNodeEnv;
+    delete process.env.PER_MARKET_SHED_THRESHOLD;
+    delete process.env.PER_MARKET_RECOVERY_THRESHOLD;
+  });
+
+  afterEach(() => {
+    clearShedMarkets();
+    process.env.NODE_ENV = originalNodeEnv;
+    if (originalShed === undefined) delete process.env.PER_MARKET_SHED_THRESHOLD;
+    else process.env.PER_MARKET_SHED_THRESHOLD = originalShed;
+    if (originalRecovery === undefined)
+      delete process.env.PER_MARKET_RECOVERY_THRESHOLD;
+    else process.env.PER_MARKET_RECOVERY_THRESHOLD = originalRecovery;
   });
 
   it("should allow requests when not shedding", async () => {
@@ -145,6 +173,66 @@ describe("admissionControl middleware", () => {
           outboxUnpublishedCount: 300,
           totalLag: 1650,
         },
+      })
+    );
+  });
+
+  it("sheds only requests targeting a per-market shed market (issue #967)", async () => {
+    process.env.PER_MARKET_SHED_THRESHOLD = "500";
+    process.env.PER_MARKET_RECOVERY_THRESHOLD = "250";
+    // Activate shedding for market-bad only.
+    updateMarketShedState("market-bad", 600);
+
+    vi.mocked(lagDetector.getMetrics).mockResolvedValue({
+      settlementQueueDepth: 0,
+      outboxUnpublishedCount: 0,
+      totalLag: 0,
+      shedding: false,
+      timestamp: Date.now(),
+    });
+
+    const shedReply = mockReply();
+    await admissionControl(
+      mockRequest("/v1/orders", "POST", { body: { marketId: "market-bad" } }),
+      shedReply
+    );
+
+    expect(shedReply.status).toHaveBeenCalledWith(503);
+    expect(shedReply.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: "market_backpressured",
+        details: { marketId: "market-bad" },
+        retryAfterSeconds: 30,
+      })
+    );
+
+    // A different market is not shed (global probe allows).
+    const okReply = mockReply();
+    await admissionControl(
+      mockRequest("/v1/orders", "POST", { body: { marketId: "market-ok" } }),
+      okReply
+    );
+    expect(okReply.status).not.toHaveBeenCalled();
+    expect(okReply.send).not.toHaveBeenCalled();
+  });
+
+  it("fails closed (sheds traffic) when lag probe errors in production", async () => {
+    process.env.NODE_ENV = "production";
+    const request = mockRequest("/v1/orders");
+    const reply = mockReply();
+
+    vi.mocked(lagDetector.getMetrics).mockRejectedValue(
+      new Error("db unavailable")
+    );
+
+    await admissionControl(request, reply);
+
+    expect(reply.status).toHaveBeenCalledWith(503);
+    expect(reply.header).toHaveBeenCalledWith("Retry-After", "30");
+    expect(reply.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: "lag_detector_probe_failed",
+        retryAfterSeconds: 30,
       })
     );
   });
