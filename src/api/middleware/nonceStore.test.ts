@@ -17,6 +17,7 @@ vi.mock("../../services/redis.js", () => ({
   },
 }));
 
+import { redis } from "../../services/redis.js";
 import { issueChallenge, consumeNonce } from "./nonceStore.js";
 
 const ADDRESS = "GADDRESS";
@@ -36,6 +37,38 @@ describe("nonceStore", () => {
     expect(first.ttlSeconds).toBe(60);
     expect(first.nonce).not.toBe(second.nonce);
     expect(first.expiresAt).toBeGreaterThan(Date.now());
+  });
+
+  it("stores the issued nonce in shared Redis with the TTL, keyed by address", async () => {
+    process.env.CHALLENGE_TTL_SECONDS = "45";
+    vi.mocked(redis.set).mockClear();
+    const before = Date.now();
+    const challenge = await issueChallenge(ADDRESS);
+
+    expect(redis.set).toHaveBeenCalledTimes(1);
+    expect(redis.set).toHaveBeenCalledWith(
+      `auth:nonce:${ADDRESS}:${challenge.nonce}`,
+      "1",
+      45
+    );
+    expect(challenge.ttlSeconds).toBe(45);
+    expect(challenge.expiresAt).toBeGreaterThanOrEqual(before + 45_000);
+    expect(challenge.expiresAt).toBeLessThanOrEqual(Date.now() + 45_000);
+  });
+
+  it("falls back to the default TTL when CHALLENGE_TTL_SECONDS is invalid", async () => {
+    process.env.CHALLENGE_TTL_SECONDS = "-5";
+    const challenge = await issueChallenge(ADDRESS);
+
+    expect(challenge.ttlSeconds).toBe(120);
+  });
+
+  it("issues a challenge that is consumable once and then gone", async () => {
+    const { nonce } = await issueChallenge(ADDRESS);
+
+    expect(store.size).toBe(1);
+    await expect(consumeNonce(ADDRESS, nonce)).resolves.toBe(true);
+    expect(store.size).toBe(0);
   });
 
   it("consumes a nonce exactly once — a replay against a second replica fails", async () => {
