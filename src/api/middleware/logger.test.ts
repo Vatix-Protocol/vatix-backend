@@ -58,6 +58,19 @@ describe("isSensitiveHeader", () => {
   it("does NOT mark x-request-id as sensitive", () => {
     expect(isSensitiveHeader("x-request-id")).toBe(false);
   });
+
+  it("marks the remaining hard-coded auth/cookie headers as sensitive, case-insensitively", () => {
+    expect(isSensitiveHeader("set-cookie")).toBe(true);
+    expect(isSensitiveHeader("Set-Cookie")).toBe(true);
+    expect(isSensitiveHeader("x-auth-token")).toBe(true);
+    expect(isSensitiveHeader("X-Auth-Token")).toBe(true);
+  });
+
+  it("also covers keys from the shared isSensitiveKey registry", () => {
+    expect(isSensitiveHeader("x-user-token")).toBe(true);
+    expect(isSensitiveHeader("password")).toBe(true);
+    expect(isSensitiveHeader("Private_Key")).toBe(true);
+  });
 });
 
 describe("Request Logger Middleware", () => {
