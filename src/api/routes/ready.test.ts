@@ -203,6 +203,22 @@ describe("readiness during graceful shutdown (#1140)", () => {
     expect(isDraining()).toBe(false);
   });
 
+  it("is set synchronously when the shutdown signal calls beginDrain", () => {
+    // No await between the signal and the check: the flag must already be set
+    // before the HTTP listener starts closing.
+    beginDrain();
+    expect(isDraining()).toBe(true);
+  });
+
+  it("stays not draining while serving ready traffic (failure path: LB keeps routing)", async () => {
+    const server = buildServer(freshDeps);
+
+    const res = await server.inject({ method: "GET", url: "/v1/ready" });
+
+    expect(res.statusCode).toBe(200);
+    expect(isDraining()).toBe(false);
+  });
+
   it("reports 503 while draining even though all dependencies are healthy", async () => {
     const server = buildServer(freshDeps);
     beginDrain();
