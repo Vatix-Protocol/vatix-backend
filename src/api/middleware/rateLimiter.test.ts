@@ -670,3 +670,58 @@ describe("distributed rate limiting (Redis-backed)", () => {
     await s.close();
   });
 });
+
+// ---------------------------------------------------------------------------
+// clearRateLimitStores — "Clear all rate limit counters" (tests only)
+// ---------------------------------------------------------------------------
+
+describe("clearRateLimitStores", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    clearRateLimitStores();
+  });
+
+  it("clears the counters of every tier", async () => {
+    vi.stubEnv("RATE_LIMIT_MAX", "5");
+    vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+    vi.stubEnv("RATE_LIMIT_HEAVY_MAX", "5");
+    vi.stubEnv("RATE_LIMIT_HEAVY_WINDOW_MS", "60000");
+
+    const s = Fastify({ logger: false });
+    s.get("/g", { onRequest: [rateLimiter] }, async () => ({ ok: true }));
+    s.get("/h", { onRequest: [heavyReadLimiter] }, async () => ({ ok: true }));
+
+    await s.inject({ method: "GET", url: "/g" });
+    await s.inject({ method: "GET", url: "/h" });
+    expect(getRateLimitStoreSize("global")).toBe(1);
+    expect(getRateLimitStoreSize("heavy-read")).toBe(1);
+
+    clearRateLimitStores();
+
+    expect(getRateLimitStoreSize("global")).toBe(0);
+    expect(getRateLimitStoreSize("heavy-read")).toBe(0);
+    await s.close();
+  });
+
+  it("lets a rate-limited client through again after clearing", async () => {
+    vi.stubEnv("RATE_LIMIT_MAX", "2");
+    vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+
+    const s = buildServer(rateLimiter);
+    await exhaust(s, 2);
+    const blocked = await s.inject({ method: "GET", url: "/test" });
+    expect(blocked.statusCode).toBe(429);
+
+    clearRateLimitStores();
+
+    const allowed = await s.inject({ method: "GET", url: "/test" });
+    expect(allowed.statusCode).toBe(200);
+    await s.close();
+  });
+
+  it("is safe to call when there are no counters", () => {
+    clearRateLimitStores();
+    expect(() => clearRateLimitStores()).not.toThrow();
+    expect(getRateLimitStoreSize("global")).toBe(0);
+  });
+});
