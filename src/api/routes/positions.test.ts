@@ -316,3 +316,109 @@ describe("computeRealizedPnl (#1627)", () => {
     expect(computeRealizedPnl(1, 0, "0.30000000", true)).toBe("0.70000000");
   });
 });
+
+describe("getCalculatedCollateralMap (#1677)", () => {
+  // Private helper: exercised through the wallet exposures endpoint, which
+  // surfaces the computed per-market collateral as `lockedCollateral`.
+  const wallet = "GINJ46CDSMNOSKETX3K5DU44435TGRWIQEM7ZVI3ON3BTOOFVJJHTWXO";
+  const other = "GB7TAYRUZ4OBGJEIEI62MJ4N5F4YJFP5H4GNZOBMF4XZN54J4AGQBZ7T";
+
+  const getMarket1Collateral = async (): Promise<string> => {
+    const app = fastify();
+    app.setErrorHandler(errorHandler);
+    await app.register(positionsRouter);
+    const response = await app.inject({
+      method: "GET",
+      url: `/wallets/${wallet}/positions`,
+    });
+    expect(response.statusCode).toBe(200);
+    const body = JSON.parse(response.body);
+    return body.data.exposures.find(
+      (row: { marketId: string }) => row.marketId === "market-1"
+    ).lockedCollateral;
+  };
+
+  it("adds buy-side CLOB cost and subtracts sell-side CLOB cost (price x quantity)", async () => {
+    mockPrisma.trade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b1",
+        sellOrderId: "s1",
+        buyerAddress: wallet,
+        sellerAddress: other,
+        price: { toString: () => "0.60000000" },
+        quantity: 10,
+      },
+      {
+        marketId: "market-1",
+        buyOrderId: "b2",
+        sellOrderId: "s2",
+        buyerAddress: other,
+        sellerAddress: wallet,
+        price: { toString: () => "0.50000000" },
+        quantity: 4,
+      },
+    ]);
+
+    // 0.60 * 10 - 0.50 * 4 = 4.00
+    expect(await getMarket1Collateral()).toBe("4.00000000");
+  });
+
+  it("counts indexed (on-chain) trades according to the wallet's side", async () => {
+    mockPrisma.indexedTrade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b3",
+        sellOrderId: "s3",
+        direction: "buy",
+        traderAddress: wallet,
+        counterpartyAddress: other,
+        priceRaw: "6000000", // 0.6 at 1e7 scale
+        quantityRaw: "10",
+      },
+      {
+        // Wallet is the counterparty to a buy, so it is the seller.
+        marketId: "market-1",
+        buyOrderId: "b4",
+        sellOrderId: "s4",
+        direction: "buy",
+        traderAddress: other,
+        counterpartyAddress: wallet,
+        priceRaw: "5000000", // 0.5 at 1e7 scale
+        quantityRaw: "4",
+      },
+    ]);
+
+    // 0.60 * 10 - 0.50 * 4 = 4.00
+    expect(await getMarket1Collateral()).toBe("4.00000000");
+  });
+
+  it("counts a trade present in both CLOB and indexed sources only once", async () => {
+    mockPrisma.trade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b1",
+        sellOrderId: "s1",
+        buyerAddress: wallet,
+        sellerAddress: other,
+        price: { toString: () => "0.60000000" },
+        quantity: 10,
+      },
+    ]);
+    mockPrisma.indexedTrade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b1",
+        sellOrderId: "s1",
+        direction: "buy",
+        traderAddress: wallet,
+        counterpartyAddress: other,
+        priceRaw: "6000000",
+        quantityRaw: "10",
+      },
+    ]);
+
+    // Same buyOrderId:sellOrderId key: the CLOB record wins, no double count.
+    expect(await getMarket1Collateral()).toBe("6.00000000");
+  });
+});
