@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import Fastify, { FastifyInstance } from "fastify";
-import { errorHandler } from "./errorHandler.js";
+import { errorHandler, isSafeToExpose } from "./errorHandler.js";
 import {
+  ContractError,
   ValidationError,
   NotFoundError,
   UnauthorizedError,
@@ -302,5 +303,32 @@ describe("Error Handler Middleware", () => {
         expect(JSON.parse(res.body).code).toBe(expectedCode);
       }
     });
+  });
+});
+
+describe("isSafeToExpose", () => {
+  it("accepts AppError subclasses", () => {
+    expect(isSafeToExpose(new NotFoundError("x"))).toBe(true);
+    expect(isSafeToExpose(new ValidationError("x"))).toBe(true);
+    expect(isSafeToExpose(new ContractError("x"))).toBe(true);
+  });
+
+  it("accepts MarketTransitionError", () => {
+    expect(
+      isSafeToExpose(new MarketTransitionError("RESOLVED", "ACTIVE")),
+    ).toBe(true);
+  });
+
+  it("rejects arbitrary upstream errors", () => {
+    expect(isSafeToExpose(new Error("prisma: connection refused"))).toBe(false);
+    expect(isSafeToExpose(new TypeError("stellar sdk failure"))).toBe(false);
+  });
+
+  it("rejects Fastify-style errors that carry a statusCode", () => {
+    const err = Object.assign(new Error("body must be object"), {
+      statusCode: 400,
+      code: "FST_ERR_VALIDATION",
+    });
+    expect(isSafeToExpose(err)).toBe(false);
   });
 });
