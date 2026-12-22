@@ -35,6 +35,11 @@ export interface RateLimiterConfig {
 // In-memory fallback for tests (cleared via clearRateLimitStores)
 const stores = new Map<string, Map<string, WindowEntry>>();
 
+/**
+ * Return the in-memory counter map for a rate limiter tier, creating an empty
+ * one on first use. Keys are IP addresses; values are window entries.
+ * Used only by the non-production fallback when Redis is unavailable.
+ */
 function getStore(tier: string): Map<string, WindowEntry> {
   let store = stores.get(tier);
   if (!store) {
