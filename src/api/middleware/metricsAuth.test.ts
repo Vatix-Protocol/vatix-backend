@@ -118,6 +118,46 @@ describe("authorizeMetricsScrape — token policy", () => {
   });
 });
 
+describe("authorizeMetricsScrape — check order (token before IP allowlist)", () => {
+  const both: MetricsScrapePolicy = {
+    ...TOKEN_POLICY,
+    allowedIps: ["10.0.0.0/8"],
+  };
+
+  it("allows a valid token even from a source address outside the allowlist", () => {
+    expect(
+      authorizeMetricsScrape(
+        { authorization: "Bearer s3cret-token", remoteAddress: "203.0.113.9" },
+        both
+      )
+    ).toEqual({ allowed: true });
+  });
+
+  it("rejects a wrong token even from an allowlisted address (401, not ip_not_allowed)", () => {
+    const decision = authorizeMetricsScrape(
+      { authorization: "Bearer nope", remoteAddress: "10.0.0.5" },
+      both
+    );
+    expect(decision).toMatchObject({
+      allowed: false,
+      reason: "invalid_token",
+      statusCode: 401,
+    });
+  });
+
+  it("rejects a tokenless request from a disallowed address as missing_token, not ip_not_allowed", () => {
+    const decision = authorizeMetricsScrape(
+      { remoteAddress: "203.0.113.9" },
+      both
+    );
+    expect(decision).toMatchObject({
+      allowed: false,
+      reason: "missing_token",
+      statusCode: 401,
+    });
+  });
+});
+
 describe("authorizeMetricsScrape — IP allowlist policy", () => {
   const ipPolicy: MetricsScrapePolicy = {
     token: null,
