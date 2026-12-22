@@ -166,6 +166,26 @@ describe("authorizeMetricsScrape — IP allowlist policy", () => {
   });
 });
 
+describe("normalizeIp — IPv4-mapped IPv6 (via ipMatchesAllowlist)", () => {
+  it("normalizes `::ffff:a.b.c.d` to its IPv4 form before matching", () => {
+    expect(ipMatchesAllowlist("::ffff:10.0.0.5", ["10.0.0.5"])).toBe(true);
+    expect(ipMatchesAllowlist("::ffff:10.0.0.5", ["10.0.0.0/8"])).toBe(true);
+  });
+
+  it("normalizes the allowlist entry as well as the remote address", () => {
+    expect(ipMatchesAllowlist("10.0.0.5", ["::ffff:10.0.0.5"])).toBe(true);
+  });
+
+  it("fails to match when the mapped address is outside the allowed range", () => {
+    expect(ipMatchesAllowlist("::ffff:11.0.0.5", ["10.0.0.0/8"])).toBe(false);
+  });
+
+  it("leaves non-mapped IPv6 addresses unchanged, so they never match IPv4 entries", () => {
+    expect(ipMatchesAllowlist("::1", ["127.0.0.1"])).toBe(false);
+    expect(ipMatchesAllowlist("2001:db8::10.0.0.5", ["10.0.0.5"])).toBe(false);
+  });
+});
+
 describe("authorizeMetricsScrape — deny-by-default", () => {
   it("denies when authz is required but nothing is configured", () => {
     expect(
