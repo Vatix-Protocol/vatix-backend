@@ -17,6 +17,7 @@ vi.mock("../../services/redis.js", () => ({
   },
 }));
 
+import { redis } from "../../services/redis.js";
 import { issueChallenge, consumeNonce } from "./nonceStore.js";
 
 const ADDRESS = "GADDRESS";
@@ -63,6 +64,18 @@ describe("nonceStore", () => {
     vi.setSystemTime(Date.now() + 1_001);
 
     await expect(consumeNonce(ADDRESS, nonce)).resolves.toBe(false);
+  });
+
+  it("consumes through one atomic delIfExists call on the namespaced key, never a check-then-delete", async () => {
+    const { nonce } = await issueChallenge(ADDRESS);
+    vi.mocked(redis.delIfExists).mockClear();
+
+    await consumeNonce(ADDRESS, nonce);
+
+    expect(redis.delIfExists).toHaveBeenCalledTimes(1);
+    expect(redis.delIfExists).toHaveBeenCalledWith(
+      `auth:nonce:${ADDRESS}:${nonce}`
+    );
   });
 
   it("yields a single winner for a concurrent double-submit", async () => {
