@@ -8,6 +8,7 @@ import {
   clearRateLimitStores,
   sweepExpiredRateLimitEntries,
   getRateLimitStoreSize,
+  setQuotaHeaders,
 } from "./rateLimiter.js";
 
 // ---------------------------------------------------------------------------
@@ -223,6 +224,41 @@ describe("writeLimiter", () => {
 // ---------------------------------------------------------------------------
 // Quota-visibility headers (RateLimit-Limit / Remaining / Reset)
 // ---------------------------------------------------------------------------
+
+describe("setQuotaHeaders", () => {
+  function fakeReply() {
+    const headers: Record<string, string> = {};
+    const reply: any = {
+      header(name: string, value: string) {
+        headers[name] = value;
+        return reply;
+      },
+    };
+    return { reply, headers };
+  }
+
+  it("sets RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset", () => {
+    const { reply, headers } = fakeReply();
+    setQuotaHeaders(reply, 100, 42, 1_700_000_000_000);
+    expect(headers).toEqual({
+      "RateLimit-Limit": "100",
+      "RateLimit-Remaining": "42",
+      "RateLimit-Reset": "1700000000",
+    });
+  });
+
+  it("expresses RateLimit-Reset in Unix seconds, rounded up", () => {
+    const { reply, headers } = fakeReply();
+    setQuotaHeaders(reply, 10, 5, 1_700_000_000_001);
+    expect(headers["RateLimit-Reset"]).toBe("1700000001");
+  });
+
+  it("clamps a negative RateLimit-Remaining to 0", () => {
+    const { reply, headers } = fakeReply();
+    setQuotaHeaders(reply, 10, -3, 1_700_000_000_000);
+    expect(headers["RateLimit-Remaining"]).toBe("0");
+  });
+});
 
 describe("quota headers", () => {
   afterEach(() => {
