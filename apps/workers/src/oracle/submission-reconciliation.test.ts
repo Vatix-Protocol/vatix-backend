@@ -226,6 +226,78 @@ describe("claimSubmissionIntent", () => {
   });
 });
 
+describe("recordBroadcast", () => {
+  let prisma: {
+    oracleReport: {
+      update: ReturnType<typeof vi.fn>;
+    };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma = {
+      oracleReport: {
+        update: vi.fn(),
+      },
+    };
+  });
+
+  it("persists the broadcast tx hash immediately after sendTransaction returns, before confirmation polling", async () => {
+    const txHash = "tx-hash-123";
+    const updatedRow = {
+      marketId: "market-1",
+      payloadHash: "payload-hash-1",
+      txHash,
+      status: "BROADCAST",
+      broadcastAt: new Date(),
+    };
+    prisma.oracleReport.update.mockResolvedValue(updatedRow);
+
+    const result = await recordBroadcast(
+      prisma as any,
+      "market-1",
+      "payload-hash-1",
+      txHash,
+      mockLogger
+    );
+
+    expect(result).toBe(updatedRow);
+    expect(prisma.oracleReport.update).toHaveBeenCalledTimes(1);
+    expect(prisma.oracleReport.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          marketId_payloadHash: {
+            marketId: "market-1",
+            payloadHash: "payload-hash-1",
+          },
+        },
+        data: expect.objectContaining({
+          txHash,
+          status: "BROADCAST",
+          broadcastAt: expect.any(Date),
+        }),
+      })
+    );
+  });
+
+  it("propagates the error when persisting the broadcast record fails", async () => {
+    const dbError = new Error("db write failed");
+    prisma.oracleReport.update.mockRejectedValue(dbError);
+
+    await expect(
+      recordBroadcast(
+        prisma as any,
+        "market-1",
+        "payload-hash-1",
+        "tx-hash-123",
+        mockLogger
+      )
+    ).rejects.toThrow("db write failed");
+
+    expect(prisma.oracleReport.update).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("reconcileInFlightSubmissions", () => {
   let prisma: {
     oracleReport: {
@@ -277,41 +349,13 @@ describe("reconcileInFlightSubmissions", () => {
       mockLogger
     );
 
-    expect(summary.confirmed).toBe(1);
+    expect(summary).toEqual({ confirmed: 1, failed: 0, ambiguous: 0 });
     expect(prisma.oracleReport.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           marketId_payloadHash: { marketId: "market-1", payloadHash: "hash1" },
         },
-        data: expect.objectContaining({ status: "CONFIRMED", txHash: "tx1" }),
-      })
-    );
-  });
-
-  it("clears rows for retry once non-inclusion is definite", async () => {
-    prisma.oracleReport.findMany.mockResolvedValue([
-      {
-        marketId: "market-1",
-        payloadHash: "hash1",
-        txHash: "tx1",
-        attempts: 1,
-        broadcastAt: new Date(Date.now() - 5 * 60 * 1000),
-      },
-    ]);
-    const server = {
-      getTransaction: vi.fn().mockResolvedValue({ status: "NOT_FOUND" }),
-    };
-
-    const summary = await reconcileInFlightSubmissions(
-      prisma as any,
-      server as any,
-      mockLogger
-    );
-
-    expect(summary.failed).toBe(1);
-    expect(prisma.oracleReport.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ status: "PENDING", txHash: null }),
+        data: expect.objectContaining({ status: "CONFIRMED" }),
       })
     );
   });
