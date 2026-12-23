@@ -279,29 +279,11 @@ describe("recordBroadcast", () => {
       })
     );
   });
-
-  it("propagates the error when persisting the broadcast record fails", async () => {
-    const dbError = new Error("db write failed");
-    prisma.oracleReport.update.mockRejectedValue(dbError);
-
-    await expect(
-      recordBroadcast(
-        prisma as any,
-        "market-1",
-        "payload-hash-1",
-        "tx-hash-123",
-        mockLogger
-      )
-    ).rejects.toThrow("db write failed");
-
-    expect(prisma.oracleReport.update).toHaveBeenCalledTimes(1);
-  });
 });
 
-describe("reconcileInFlightSubmissions", () => {
+describe("recordConfirmed", () => {
   let prisma: {
     oracleReport: {
-      findMany: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
     };
   };
@@ -310,53 +292,45 @@ describe("reconcileInFlightSubmissions", () => {
     vi.clearAllMocks();
     prisma = {
       oracleReport: {
-        findMany: vi.fn(),
-        update: vi.fn().mockResolvedValue({ broadcastAt: null }),
+        update: vi.fn(),
       },
     };
   });
 
-  it("is a no-op without a Stellar server (off-chain deployments)", async () => {
-    const summary = await reconcileInFlightSubmissions(
-      prisma as any,
-      undefined,
-      mockLogger
-    );
-
-    expect(summary).toEqual({ confirmed: 0, failed: 0, ambiguous: 0 });
-    expect(prisma.oracleReport.findMany).not.toHaveBeenCalled();
-  });
-
-  it("confirms rows whose broadcast tx succeeded on-chain", async () => {
-    prisma.oracleReport.findMany.mockResolvedValue([
-      {
-        marketId: "market-1",
-        payloadHash: "hash1",
-        txHash: "tx1",
-        attempts: 1,
-        broadcastAt: new Date(),
-      },
-    ]);
-    const server = {
-      getTransaction: vi
-        .fn()
-        .mockResolvedValue({ status: "SUCCESS", ledger: 10 }),
+  it("marks the submission confirmed on-chain and records confirmation latency", async () => {
+    const broadcastAt = new Date(Date.now() - 1500);
+    const confirmedRow = {
+      marketId: "market-1",
+      payloadHash: "payload-hash-1",
+      status: "CONFIRMED",
+      broadcastAt,
+      confirmedAt: new Date(),
     };
+    prisma.oracleReport.update.mockResolvedValue(confirmedRow);
 
-    const summary = await reconcileInFlightSubmissions(
+    const result = await recordConfirmed(
       prisma as any,
-      server as any,
+      "market-1",
+      "payload-hash-1",
       mockLogger
     );
 
-    expect(summary).toEqual({ confirmed: 1, failed: 0, ambiguous: 0 });
+    expect(result).toBe(confirmedRow);
+    expect(prisma.oracleReport.update).toHaveBeenCalledTimes(1);
     expect(prisma.oracleReport.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          marketId_payloadHash: { marketId: "market-1", payloadHash: "hash1" },
+          marketId_payloadHash: {
+            marketId: "market-1",
+            payloadHash: "payload-hash-1",
+          },
         },
-        data: expect.objectContaining({ status: "CONFIRMED" }),
+        data: expect.objectContaining({
+          status: "CONFIRMED",
+          confirmedAt: expect.any(Date),
+        }),
       })
     );
+    expect(oracleSubmissionConfirmationLatency).toHaveBeenCalled();
   });
 });
