@@ -10,6 +10,8 @@ import {
   getRateLimitStoreSize,
   setQuotaHeaders,
 } from "./rateLimiter.js";
+import { redis } from "../../services/redis.js";
+import { config } from "../../config.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -654,6 +656,8 @@ describe("tier isolation", () => {
 describe("distributed rate limiting (Redis-backed)", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
     clearRateLimitStores();
   });
 
@@ -712,21 +716,99 @@ describe("distributed rate limiting (Redis-backed)", () => {
   });
 
   it("fails closed in production if Redis is unavailable", async () => {
-    // Production environment: missing Redis → reject request with 429
-    vi.stubEnv("NODE_ENV", "production");
+    // Production: Redis unreachable → reject request with 429, never reach the handler.
     vi.stubEnv("RATE_LIMIT_MAX", "100"); // High limit shouldn't matter
     vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+    vi.stubEnv("REDIS_URL", ""); // connect() rejects immediately when unset
+    vi.spyOn(redis as any, "ensureConnected").mockRejectedValue(
+      new Error("ECONNREFUSED")
+    );
 
-    // This test would require a mocked Redis that throws on connection.
-    // The implementation should fail closed (429) rather than silently allowing.
-    // For actual validation, run with REDIS_URL pointing to unreachable address.
+    // config.nodeEnv is parsed once at module load, so flip it directly for this test.
+    const originalNodeEnv = config.nodeEnv;
+    (config as { nodeEnv: string }).nodeEnv = "production";
+    try {
+      const handler = vi.fn(async () => ({ ok: true }));
+      const s = Fastify({ logger: false });
+      s.get("/test", { onRequest: [rateLimiter] }, handler);
 
-    const s = Fastify({ logger: false });
-    s.get("/test", { onRequest: [rateLimiter] }, async () => ({ ok: true }));
+      const res = await s.inject({ method: "GET", url: "/test" });
 
-    // In production with no Redis, should reject with 429 on first request
-    // (actual behavior depends on Redis mock or env setup)
+      expect(res.statusCode).toBe(429);
+      expect(res.headers["retry-after"]).toBe("60");
+      expect(res.headers["ratelimit-remaining"]).toBe("0");
+      expect(JSON.parse(res.body)).toMatchObject({
+        code: "RATE_LIMITED",
+        statusCode: 429,
+        retryAfter: 60,
+      });
+      expect(handler).not.toHaveBeenCalled();
+      // Fail-closed must not silently use the in-memory fallback.
+      expect(getRateLimitStoreSize("global")).toBe(0);
+      await s.close();
+    } finally {
+      (config as { nodeEnv: string }).nodeEnv = originalNodeEnv;
+    }
+  });
 
+  it("applies a Redis ZSET sliding window: prune, count, then add timestamp", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    vi.stubEnv("RATE_LIMIT_MAX", "2");
+    vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+
+    const client = {
+      zremrangebyscore: vi.fn().mockResolvedValue(0),
+      zcard: vi.fn().mockResolvedValue(0),
+      zadd: vi.fn().mockResolvedValue(1),
+      expire: vi.fn().mockResolvedValue(1),
+    };
+    vi.spyOn(redis as any, "ensureConnected").mockResolvedValue(client);
+
+    const s = buildServer(rateLimiter);
+    const res = await s.inject({ method: "GET", url: "/test" });
+
+    expect(res.statusCode).toBe(200);
+    const key = redis.prefixed("ratelimit:global:127.0.0.1");
+    // Old entries outside the window are pruned first...
+    expect(client.zremrangebyscore).toHaveBeenCalledWith(key, "-inf", 940_000);
+    // ...then the in-window count is checked...
+    expect(client.zcard).toHaveBeenCalledWith(key);
+    // ...and only then the current timestamp is added as the score.
+    expect(client.zadd).toHaveBeenCalledWith(
+      key,
+      1_000_000,
+      expect.any(String)
+    );
+    const pruneOrder = client.zremrangebyscore.mock.invocationCallOrder[0];
+    const countOrder = client.zcard.mock.invocationCallOrder[0];
+    const addOrder = client.zadd.mock.invocationCallOrder[0];
+    expect(pruneOrder).toBeLessThan(countOrder);
+    expect(countOrder).toBeLessThan(addOrder);
+
+    await s.close();
+  });
+
+  it("rejects over-limit requests without adding a timestamp", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    vi.stubEnv("RATE_LIMIT_MAX", "2");
+    vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+
+    const client = {
+      zremrangebyscore: vi.fn().mockResolvedValue(0),
+      zcard: vi.fn().mockResolvedValue(2), // window already full
+      zadd: vi.fn().mockResolvedValue(1),
+      expire: vi.fn().mockResolvedValue(1),
+    };
+    vi.spyOn(redis as any, "ensureConnected").mockResolvedValue(client);
+
+    const s = buildServer(rateLimiter);
+    const res = await s.inject({ method: "GET", url: "/test" });
+
+    expect(res.statusCode).toBe(429);
+    expect(res.headers["retry-after"]).toBe("60");
+    expect(client.zadd).not.toHaveBeenCalled();
     await s.close();
   });
 
