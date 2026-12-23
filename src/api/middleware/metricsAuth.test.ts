@@ -206,6 +206,26 @@ describe("authorizeMetricsScrape — IP allowlist policy", () => {
   });
 });
 
+describe("ipMatchesAllowlist — documented match semantics", () => {
+  it("matches an exact address against an exact entry", () => {
+    expect(ipMatchesAllowlist("192.168.1.10", ["192.168.1.10"])).toBe(true);
+  });
+
+  it("matches an IPv4 address inside a configured CIDR range", () => {
+    expect(ipMatchesAllowlist("172.16.4.20", ["172.16.0.0/12"])).toBe(true);
+  });
+
+  it("fails when the address is neither an exact entry nor in a CIDR range", () => {
+    expect(ipMatchesAllowlist("192.168.1.11", ["192.168.1.10"])).toBe(false);
+    expect(ipMatchesAllowlist("172.32.0.1", ["172.16.0.0/12"])).toBe(false);
+  });
+
+  it("fails when there is no source address or no configured allowlist", () => {
+    expect(ipMatchesAllowlist(undefined, ["10.0.0.0/8"])).toBe(false);
+    expect(ipMatchesAllowlist("10.0.0.5", [])).toBe(false);
+  });
+});
+
 describe("authorizeMetricsScrape — deny-by-default", () => {
   it("denies when authz is required but nothing is configured", () => {
     expect(
