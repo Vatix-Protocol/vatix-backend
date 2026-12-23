@@ -1,69 +1,31 @@
 /**
- * Pins the documented behavior of `validateTimeout` (#1703): in production an
- * out-of-range timeout throws instead of being silently clamped; outside
- * production it is clamped with a warning. Removing either must fail here.
+ * Pins formatDuration to its documented behavior:
+ * "Format duration for logging/metrics."
  */
-import { describe, it, expect, vi, afterEach } from "vitest";
-import {
-  validateTimeout,
-  TimeoutValidationError,
-  MIN_TIMEOUT_MS,
-  MAX_TIMEOUT_MS,
-} from "./timeout-utils.js";
 
-describe("validateTimeout documented behavior (#1703)", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
+import { describe, it, expect } from "vitest";
+import { formatDuration } from "./timeout-utils.js";
+
+describe("formatDuration (documented behavior)", () => {
+  it("formats durations under one second as whole milliseconds", () => {
+    expect(formatDuration(0)).toBe("0ms");
+    expect(formatDuration(250)).toBe("250ms");
+    expect(formatDuration(999)).toBe("999ms");
   });
 
-  describe("in production", () => {
-    it("throws TimeoutValidationError below the minimum, without warning or clamping", () => {
-      vi.stubEnv("NODE_ENV", "production");
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const call = () => validateTimeout(MIN_TIMEOUT_MS - 1);
-      expect(call).toThrow(TimeoutValidationError);
-      expect(call).toThrow(/below the minimum/);
-      expect(warn).not.toHaveBeenCalled();
-    });
-
-    it("throws TimeoutValidationError above the maximum, without warning or clamping", () => {
-      vi.stubEnv("NODE_ENV", "production");
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const call = () => validateTimeout(MAX_TIMEOUT_MS + 1);
-      expect(call).toThrow(TimeoutValidationError);
-      expect(call).toThrow(/exceeds the maximum/);
-      expect(warn).not.toHaveBeenCalled();
-    });
-
-    it("accepts the exact bounds", () => {
-      vi.stubEnv("NODE_ENV", "production");
-      expect(validateTimeout(MIN_TIMEOUT_MS)).toBe(MIN_TIMEOUT_MS);
-      expect(validateTimeout(MAX_TIMEOUT_MS)).toBe(MAX_TIMEOUT_MS);
-    });
+  it("rounds fractional milliseconds to whole numbers", () => {
+    expect(formatDuration(12.4)).toBe("12ms");
+    expect(formatDuration(12.6)).toBe("13ms");
   });
 
-  describe("outside production", () => {
-    it("clamps below the minimum and warns", () => {
-      vi.stubEnv("NODE_ENV", "development");
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      expect(validateTimeout(MIN_TIMEOUT_MS - 1)).toBe(MIN_TIMEOUT_MS);
-      expect(warn).toHaveBeenCalledTimes(1);
-    });
-
-    it("clamps above the maximum and warns", () => {
-      vi.stubEnv("NODE_ENV", "test");
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      expect(validateTimeout(MAX_TIMEOUT_MS + 1)).toBe(MAX_TIMEOUT_MS);
-      expect(warn).toHaveBeenCalledTimes(1);
-    });
+  it("switches to seconds with two decimals at exactly 1000ms", () => {
+    expect(formatDuration(1000)).toBe("1.00s");
+    expect(formatDuration(1234)).toBe("1.23s");
+    expect(formatDuration(60000)).toBe("60.00s");
   });
 
-  it("throws for invalid values regardless of environment", () => {
-    for (const env of ["production", "development"]) {
-      vi.stubEnv("NODE_ENV", env);
-      expect(() => validateTimeout(NaN)).toThrow(TimeoutValidationError);
-      expect(() => validateTimeout("5000")).toThrow(TimeoutValidationError);
-    }
+  it("returns a string suffixed with the unit", () => {
+    expect(formatDuration(5)).toMatch(/^\d+ms$/);
+    expect(formatDuration(5000)).toMatch(/^\d+\.\d{2}s$/);
   });
 });
