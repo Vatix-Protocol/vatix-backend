@@ -249,6 +249,17 @@ describe("getOpenApiSpec — Admin route visibility by environment (#805)", () =
     }
   });
 
+  it("includes Admin routes for every non-production environment name", () => {
+    for (const nodeEnv of ["test", "staging"]) {
+      const spec = getOpenApiSpec(nodeEnv);
+      for (const [path] of adminPaths) {
+        expect(spec.paths, `${nodeEnv} should expose ${path}`).toHaveProperty(
+          path
+        );
+      }
+    }
+  });
+
   it("strips Admin routes in production", () => {
     const spec = getOpenApiSpec("production");
     for (const [path] of adminPaths) {
