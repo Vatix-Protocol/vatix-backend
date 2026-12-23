@@ -40,6 +40,11 @@ export const LAG_HISTOGRAM_BUCKETS = [
   10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000,
 ];
 
+/**
+ * Return the gauge already registered on `metricsRegistry` under `cfg.name`,
+ * or create and register a new one. Idempotent, so re-importing this module
+ * (e.g. under module-reset in tests) never throws a duplicate-metric error.
+ */
 function getOrCreateGauge(cfg: { name: string; help: string }): client.Gauge {
   return (
     (metricsRegistry.getSingleMetric(cfg.name) as client.Gauge | undefined) ??
