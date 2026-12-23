@@ -206,7 +206,7 @@ export async function broadcastAndConfirm(
  * blindly resubmitting. Only definite (timebound-expired) non-inclusion
  * clears the row for a fresh broadcast.
  */
-async function reconcileBeforeResubmit(
+export async function reconcileBeforeResubmit(
   marketId: string,
   payloadHash: string,
   intent: OracleReportRow,
