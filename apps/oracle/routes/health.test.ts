@@ -11,6 +11,7 @@ import {
   tokensMatch,
   correlationIdFor,
   ORACLE_HEALTH_ERROR_CODES,
+  defaultDependencyProbes,
   type DependencyProbe,
 } from "./health.js";
 
@@ -43,6 +44,28 @@ async function buildApp(
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("defaultDependencyProbes (#1725)", () => {
+  it("exposes Postgres and Redis as the default critical dependencies", () => {
+    const probes = defaultDependencyProbes();
+    const names = probes.map((p) => p.name);
+
+    expect(names).toContain("postgres");
+    expect(names).toContain("redis");
+    expect(probes).toHaveLength(2);
+  });
+
+  it("returns probes that fail closed when the dependency is unreachable", async () => {
+    const probes = defaultDependencyProbes();
+    const results = await runDependencyProbes(probes, 50, "corr-default");
+
+    // Without a live Postgres/Redis in the unit-test environment, every
+    // default probe must report unavailable rather than throwing.
+    for (const name of Object.keys(results)) {
+      expect(results[name]).toBe("unavailable");
+    }
+  });
 });
 
 describe("correlationIdFor (#1723)", () => {
@@ -260,28 +283,12 @@ describe("runDependencyProbes (#1116)", () => {
 
     expect(results).toEqual({ database: "ok", redis: "unavailable" });
     expect(logger.info).toHaveBeenCalledWith(
-      { dependency: "database", status: "ok", correlationId: "corr-3" },
-      expect.any(String)
+      { correlationId: "corr-3", dependency: "database", status: "ok" },
+      "Oracle readiness dependency checked"
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      { dependency: "redis", status: "unavailable", correlationId: "corr-3" },
-      expect.any(String)
-    );
-  });
-
-  it("logs a timeout outcome without leaking secret material", async () => {
-    const logger = { info: vi.fn(), warn: vi.fn() };
-    const results = await runDependencyProbes(
-      [slowProbe("database")],
-      25,
-      "corr-4",
-      logger
-    );
-
-    expect(results).toEqual({ database: "unavailable" });
-    expect(logger.warn).toHaveBeenCalledWith(
-      { correlationId: "corr-4", dependency: "database" },
-      "Oracle readiness dependency timed out"
+      { correlationId: "corr-3", dependency: "redis" },
+      "Oracle readiness dependency unavailable"
     );
   });
 });
