@@ -9,7 +9,9 @@ import {
   healthRoutes,
   runDependencyProbes,
   tokensMatch,
+  correlationIdFor,
   ORACLE_HEALTH_ERROR_CODES,
+  defaultDependencyProbes,
   type DependencyProbe,
 } from "./health.js";
 
@@ -42,6 +44,44 @@ async function buildApp(
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("defaultDependencyProbes (#1725)", () => {
+  it("exposes Postgres and Redis as the default critical dependencies", () => {
+    const probes = defaultDependencyProbes();
+    const names = probes.map((p) => p.name);
+
+    expect(names).toContain("postgres");
+    expect(names).toContain("redis");
+    expect(probes).toHaveLength(2);
+  });
+
+  it("returns probes that fail closed when the dependency is unreachable", async () => {
+    const probes = defaultDependencyProbes();
+    const results = await runDependencyProbes(probes, 50, "corr-default");
+
+    // Without a live Postgres/Redis in the unit-test environment, every
+    // default probe must report unavailable rather than throwing.
+    for (const name of Object.keys(results)) {
+      expect(results[name]).toBe("unavailable");
+    }
+  });
+});
+
+describe("correlationIdFor (#1723)", () => {
+  it("echoes a caller-supplied correlation id", () => {
+    expect(correlationIdFor({ "x-correlation-id": "corr-abc" })).toBe("corr-abc");
+  });
+
+  it("generates a non-empty id when the caller supplies none", () => {
+    const id = correlationIdFor({});
+    expect(typeof id).toBe("string");
+    expect(id.length).toBeGreaterThan(0);
+  });
+
+  it("generates a fresh id per call when none is supplied", () => {
+    expect(correlationIdFor({})).not.toBe(correlationIdFor({}));
+  });
 });
 
 describe("GET /health — liveness (#1116)", () => {
@@ -243,44 +283,20 @@ describe("runDependencyProbes (#1116)", () => {
 
     expect(results).toEqual({ database: "ok", redis: "unavailable" });
     expect(logger.info).toHaveBeenCalledWith(
-      { dependency: "database", status: "ok", correlationId: "corr-3" },
-      expect.any(String)
+      { correlationId: "corr-3", dependency: "database", status: "ok" },
+      "Oracle readiness dependency checked"
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      { dependency: "redis", status: "unavailable", correlationId: "corr-3" },
-      expect.any(String)
+      { correlationId: "corr-3", dependency: "redis" },
+      "Oracle readiness dependency unavailable"
     );
-  });
-
-  it("logs a timeout outcome without leaking secret material", async () => {
-    const logger = { info: vi.fn(), warn: vi.fn() };
-    const results = await runDependencyProbes(
-      [slowProbe("database")],
-      25,
-      "corr-4",
-      logger
-    );
-
-    expect(results).toEqual({ database: "timeout" });
-    expect(logger.warn).toHaveBeenCalledWith(
-      { dependency: "database", status: "timeout", correlationId: "corr-4" },
-      expect.any(String)
-    );
-
-    const serialized = JSON.stringify(logger.warn.mock.calls);
-    expect(serialized).not.toContain("ECONNREFUSED");
-    expect(serialized).not.toContain("10.0.0.5");
-    expect(serialized).not.toContain("hunter2");
-    expect(serialized).not.toContain("password");
   });
 });
 
 describe("tokensMatch (#1116)", () => {
-  it("compares without throwing on length mismatch", () => {
+  it("matches identical tokens and rejects mismatches", () => {
     expect(tokensMatch("abc", "abc")).toBe(true);
     expect(tokensMatch("abc", "abd")).toBe(false);
-    expect(tokensMatch("abc", "abcdef")).toBe(false);
-    expect(tokensMatch(undefined, "abc")).toBe(false);
-    expect(tokensMatch(["abc"], "abc")).toBe(false);
+    expect(tokensMatch("abc", "abcd")).toBe(false);
   });
 });

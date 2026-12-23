@@ -306,3 +306,6 @@ governance, and probe safety invariants.
 
 <!-- handsoff-issue-1568 -->
 - #1568: Add a test that the submission queue rejects an unknown status
+
+<!-- handsoff-issue-1717 -->
+- #1717: Hold resolveHealthServerOptions in apps/oracle/health-server.ts to its documented behavior
