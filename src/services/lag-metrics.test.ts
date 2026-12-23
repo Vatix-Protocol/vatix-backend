@@ -94,6 +94,20 @@ describe("lag-metrics — histogram vs gauge for Grafana alerts (#981)", () => {
     expect(exposition).toMatch(/vatix_settlement_lag_current\{[^}]*\} 600/);
   });
 
+  it("setCurrentLag replaces the gauge value but accumulates into the histogram", async () => {
+    setCurrentLag(120);
+    setCurrentLag(600);
+
+    // The in-process mirror holds only the latest sample, not a running total.
+    expect(getMetrics().current_lag_gauge).toBe(600);
+
+    // The histogram keeps every observation, so its sum is 120 + 600.
+    const exposition = await metricsRegistry.getSingleMetricAsString(
+      "vatix_settlement_lag"
+    );
+    expect(exposition).toMatch(/vatix_settlement_lag_sum(\{[^}]*\})? 720/);
+  });
+
   it("incrementOrdersShed and setShedState update their series", async () => {
     incrementOrdersShed(3);
     setShedState(true);

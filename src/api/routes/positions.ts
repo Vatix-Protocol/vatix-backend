@@ -106,7 +106,7 @@ export function computeRealizedPnl(
  *   markValue = yesShares * yesPrice + noShares * (1 - yesPrice)
  *   pnlUnrealized = markValue - lockedCollateral
  */
-function computeUnrealizedPnl(
+export function computeUnrealizedPnl(
   yesShares: number,
   noShares: number,
   lockedCollateralStr: string,

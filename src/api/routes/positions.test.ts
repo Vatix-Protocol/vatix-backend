@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import fastify from "fastify";
-import positionsRouter, { computeRealizedPnl } from "./positions";
+import positionsRouter, {
+  computeRealizedPnl,
+  computeUnrealizedPnl,
+} from "./positions";
 import { errorHandler } from "../middleware/errorHandler";
 
 // Default mock: one open position, one settled position
@@ -420,5 +423,27 @@ describe("getCalculatedCollateralMap (#1677)", () => {
 
     // Same buyOrderId:sellOrderId key: the CLOB record wins, no double count.
     expect(await getMarket1Collateral()).toBe("6.00000000");
+  });
+});
+
+describe("computeUnrealizedPnl (#1676)", () => {
+  it("returns null when the position cannot be priced", () => {
+    expect(computeUnrealizedPnl(50, 10, "25.50000000", null)).toBeNull();
+  });
+
+  it("marks YES shares at the YES price and NO shares at (1 - YES price)", () => {
+    // markValue = 50 * 0.6 + 10 * 0.4 = 34; pnl = 34 - 25.5
+    expect(computeUnrealizedPnl(50, 10, "25.50000000", 0.6)).toBe("8.50000000");
+    // NO-only: 10 * (1 - 0.25) = 7.5; pnl = 7.5 - 3
+    expect(computeUnrealizedPnl(0, 10, "3.00000000", 0.25)).toBe("4.50000000");
+  });
+
+  it("subtracts lockedCollateral and preserves the sign of a loss", () => {
+    // markValue = 100 * 0.5 = 50; pnl = 50 - 60
+    expect(computeUnrealizedPnl(100, 0, "60.00000000", 0.5)).toBe(
+      "-10.00000000"
+    );
+  });
+});
   });
 });
