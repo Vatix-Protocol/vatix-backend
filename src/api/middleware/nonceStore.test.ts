@@ -17,6 +17,7 @@ vi.mock("../../services/redis.js", () => ({
   },
 }));
 
+import { redis } from "../../services/redis.js";
 import { issueChallenge, consumeNonce } from "./nonceStore.js";
 
 const ADDRESS = "GADDRESS";
@@ -65,6 +66,18 @@ describe("nonceStore", () => {
     await expect(consumeNonce(ADDRESS, nonce)).resolves.toBe(false);
   });
 
+  it("consumes through one atomic delIfExists call on the namespaced key, never a check-then-delete", async () => {
+    const { nonce } = await issueChallenge(ADDRESS);
+    vi.mocked(redis.delIfExists).mockClear();
+
+    await consumeNonce(ADDRESS, nonce);
+
+    expect(redis.delIfExists).toHaveBeenCalledTimes(1);
+    expect(redis.delIfExists).toHaveBeenCalledWith(
+      `auth:nonce:${ADDRESS}:${nonce}`
+    );
+  });
+
   describe("loadTtlSeconds (via issueChallenge)", () => {
     it("defaults to 120 seconds when CHALLENGE_TTL_SECONDS is unset", async () => {
       const { ttlSeconds } = await issueChallenge(ADDRESS);
@@ -83,7 +96,7 @@ describe("nonceStore", () => {
         process.env.CHALLENGE_TTL_SECONDS = raw;
         const { ttlSeconds } = await issueChallenge(ADDRESS);
         expect(ttlSeconds).toBe(120);
-      },
+      }
     );
   });
 
