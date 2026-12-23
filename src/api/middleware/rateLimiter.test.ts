@@ -544,6 +544,48 @@ describe("stale entry cleanup", () => {
   });
 });
 
+describe("getRateLimitStoreSize", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    clearRateLimitStores();
+  });
+
+  it("returns 0 for a tier that has no tracked entries", () => {
+    clearRateLimitStores();
+    expect(getRateLimitStoreSize("global")).toBe(0);
+    expect(getRateLimitStoreSize("no-such-tier")).toBe(0);
+  });
+
+  it("counts distinct IPs per tier, not requests", async () => {
+    vi.stubEnv("RATE_LIMIT_MAX", "50");
+    vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+
+    const s = buildServer(rateLimiter);
+    for (const ip of ["10.0.1.1", "10.0.1.1", "10.0.1.2"]) {
+      await s.inject({
+        method: "GET",
+        url: "/test",
+        headers: { "x-forwarded-for": ip },
+      });
+    }
+
+    expect(getRateLimitStoreSize("global")).toBe(2);
+    expect(getRateLimitStoreSize("heavy-read")).toBe(0);
+    await s.close();
+  });
+
+  it("returns 0 again after clearRateLimitStores", async () => {
+    const s = buildServer(rateLimiter);
+    await s.inject({ method: "GET", url: "/test" });
+    expect(getRateLimitStoreSize("global")).toBe(1);
+
+    clearRateLimitStores();
+
+    expect(getRateLimitStoreSize("global")).toBe(0);
+    await s.close();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Tier isolation — heavy and write counters are independent of global
 // ---------------------------------------------------------------------------
