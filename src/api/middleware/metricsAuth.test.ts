@@ -57,6 +57,54 @@ describe("loadMetricsScrapePolicy", () => {
       }).requireAuth
     ).toBe(false);
   });
+
+  it("accepts the boolean form carried by the Zod-parsed env", () => {
+    expect(
+      loadMetricsScrapePolicy({
+        NODE_ENV: "production",
+        METRICS_REQUIRE_AUTH: false,
+      }).requireAuth
+    ).toBe(false);
+    expect(
+      loadMetricsScrapePolicy({
+        NODE_ENV: "test",
+        METRICS_REQUIRE_AUTH: true,
+      }).requireAuth
+    ).toBe(true);
+  });
+
+  it("accepts the string form carried by hand-written env maps", () => {
+    expect(
+      loadMetricsScrapePolicy({
+        NODE_ENV: "test",
+        METRICS_REQUIRE_AUTH: " TRUE ",
+      }).requireAuth
+    ).toBe(true);
+    expect(
+      loadMetricsScrapePolicy({
+        NODE_ENV: "production",
+        METRICS_REQUIRE_AUTH: "false",
+      }).requireAuth
+    ).toBe(false);
+  });
+
+  it("falls back to the NODE_ENV default for an empty string flag", () => {
+    expect(
+      loadMetricsScrapePolicy({
+        NODE_ENV: "production",
+        METRICS_REQUIRE_AUTH: "",
+      }).requireAuth
+    ).toBe(true);
+  });
+
+  it("does not treat an unrecognised string as enabling auth", () => {
+    expect(
+      loadMetricsScrapePolicy({
+        NODE_ENV: "test",
+        METRICS_REQUIRE_AUTH: "yes",
+      }).requireAuth
+    ).toBe(false);
+  });
 });
 
 describe("authorizeMetricsScrape — token policy", () => {
