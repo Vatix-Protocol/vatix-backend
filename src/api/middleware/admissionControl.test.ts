@@ -3,6 +3,7 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import {
   admissionControl,
   clearShedMarkets,
+  getShedMarkets,
   updateMarketShedState,
 } from "./admissionControl.js";
 import { lagDetector } from "../../services/lag-detector.js";
@@ -235,5 +236,64 @@ describe("admissionControl middleware", () => {
         retryAfterSeconds: 30,
       })
     );
+  });
+
+  describe("updateMarketShedState", () => {
+    beforeEach(() => {
+      process.env.PER_MARKET_SHED_THRESHOLD = "500";
+      process.env.PER_MARKET_RECOVERY_THRESHOLD = "250";
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "info").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("adds a market to the shed registry once lag reaches the shed threshold", () => {
+      updateMarketShedState("market-a", 499);
+      expect(getShedMarkets().has("market-a")).toBe(false);
+
+      updateMarketShedState("market-a", 500);
+      expect(getShedMarkets().has("market-a")).toBe(true);
+    });
+
+    it("keeps a shed market shed until lag drops to the recovery threshold", () => {
+      updateMarketShedState("market-a", 600);
+      updateMarketShedState("market-a", 251);
+      expect(getShedMarkets().has("market-a")).toBe(true);
+
+      updateMarketShedState("market-a", 250);
+      expect(getShedMarkets().has("market-a")).toBe(false);
+    });
+
+    it("tracks markets independently", () => {
+      updateMarketShedState("market-a", 600);
+      updateMarketShedState("market-b", 10);
+
+      expect(Array.from(getShedMarkets())).toEqual(["market-a"]);
+    });
+
+    it("is read by the middleware: shed markets get 503, recovered markets pass", async () => {
+      vi.mocked(lagDetector.getMetrics).mockResolvedValue({
+        settlementQueueDepth: 0,
+        outboxUnpublishedCount: 0,
+        totalLag: 0,
+        shedding: false,
+        timestamp: Date.now(),
+      });
+      const req = () =>
+        mockRequest("/v1/orders", "POST", { body: { marketId: "market-a" } });
+
+      updateMarketShedState("market-a", 600);
+      const shedReply = mockReply();
+      await admissionControl(req(), shedReply);
+      expect(shedReply.status).toHaveBeenCalledWith(503);
+
+      updateMarketShedState("market-a", 100);
+      const okReply = mockReply();
+      await admissionControl(req(), okReply);
+      expect(okReply.status).not.toHaveBeenCalled();
+    });
   });
 });
