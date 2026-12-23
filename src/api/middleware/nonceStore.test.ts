@@ -65,6 +65,28 @@ describe("nonceStore", () => {
     await expect(consumeNonce(ADDRESS, nonce)).resolves.toBe(false);
   });
 
+  describe("loadTtlSeconds (via issueChallenge)", () => {
+    it("defaults to 120 seconds when CHALLENGE_TTL_SECONDS is unset", async () => {
+      const { ttlSeconds } = await issueChallenge(ADDRESS);
+      expect(ttlSeconds).toBe(120);
+    });
+
+    it("honours a valid CHALLENGE_TTL_SECONDS override", async () => {
+      process.env.CHALLENGE_TTL_SECONDS = "45";
+      const { ttlSeconds } = await issueChallenge(ADDRESS);
+      expect(ttlSeconds).toBe(45);
+    });
+
+    it.each(["abc", "", "0", "-5", "1.5", "NaN"])(
+      "falls back to 120 for invalid value %j",
+      async (raw) => {
+        process.env.CHALLENGE_TTL_SECONDS = raw;
+        const { ttlSeconds } = await issueChallenge(ADDRESS);
+        expect(ttlSeconds).toBe(120);
+      },
+    );
+  });
+
   it("yields a single winner for a concurrent double-submit", async () => {
     const { nonce } = await issueChallenge(ADDRESS);
 
