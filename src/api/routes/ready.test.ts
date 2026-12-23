@@ -249,10 +249,18 @@ describe("readiness during graceful shutdown (#1140)", () => {
     expect(after.statusCode).toBe(503);
   });
 
-  it("is idempotent so a repeated signal cannot restart the sequence", () => {
+  it("is idempotent so a repeated signal cannot restart the sequence", async () => {
+    const server = buildServer(freshDeps);
+
     beginDrain();
+    expect(() => beginDrain()).not.toThrow();
     beginDrain();
+
+    // Still draining after repeated signals: not toggled back, not reset.
     expect(isDraining()).toBe(true);
+    const res = await server.inject({ method: "GET", url: "/v1/ready" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().reason).toBe("draining");
   });
 
   it("resetDrainForTests restores 200 after a drain (#1520)", async () => {
