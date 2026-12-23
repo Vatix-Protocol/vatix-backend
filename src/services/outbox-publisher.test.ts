@@ -243,6 +243,35 @@ describe("publishOutboxRow", () => {
     });
   });
 
+  it("is idempotent on tradeId: a duplicate call re-enqueues at worst and never regresses a PUBLISHED row", async () => {
+    enqueueMock.mockResolvedValue(undefined);
+    // Second call finds the row already PUBLISHED by the racing caller.
+    const { prisma, updateMany } = makePrisma();
+    updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const row = { tradeId: "trade-1", payload, attempts: 0 };
+
+    const first = await publishOutboxRow(prisma, row);
+    const second = await publishOutboxRow(prisma, row);
+
+    expect(first).toBe("published");
+    expect(second).toBe("published");
+    // At worst the job is enqueued twice (the consumer dedupes on tradeId).
+    expect(enqueueMock).toHaveBeenCalledTimes(2);
+    expect(enqueueMock).toHaveBeenNthCalledWith(1, payload);
+    expect(enqueueMock).toHaveBeenNthCalledWith(2, payload);
+    // Both updates are keyed on tradeId (no outbox row id) and guarded so a
+    // PUBLISHED row is never rewritten.
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    for (const [args] of updateMany.mock.calls) {
+      expect(args).toEqual({
+        where: { tradeId: "trade-1", status: { not: "PUBLISHED" } },
+        data: { status: "PUBLISHED", publishedAt: new Date() },
+      });
+    }
+  });
+
   it("schedules the next attempt using the backoff delay on failure", async () => {
     enqueueMock.mockRejectedValue(new Error("redis down"));
     const { prisma, updateMany } = makePrisma();
