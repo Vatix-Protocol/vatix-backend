@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import fastify from "fastify";
-import positionsRouter, { computeRealizedPnl } from "./positions";
+import positionsRouter, {
+  computeRealizedPnl,
+  computeUnrealizedPnl,
+} from "./positions";
 import { errorHandler } from "../middleware/errorHandler";
 
 // Default mock: one open position, one settled position
@@ -314,5 +317,133 @@ describe("computeRealizedPnl (#1627)", () => {
 
     // 8-decimal fixed-point formatting is preserved.
     expect(computeRealizedPnl(1, 0, "0.30000000", true)).toBe("0.70000000");
+  });
+});
+
+describe("getCalculatedCollateralMap (#1677)", () => {
+  // Private helper: exercised through the wallet exposures endpoint, which
+  // surfaces the computed per-market collateral as `lockedCollateral`.
+  const wallet = "GINJ46CDSMNOSKETX3K5DU44435TGRWIQEM7ZVI3ON3BTOOFVJJHTWXO";
+  const other = "GB7TAYRUZ4OBGJEIEI62MJ4N5F4YJFP5H4GNZOBMF4XZN54J4AGQBZ7T";
+
+  const getMarket1Collateral = async (): Promise<string> => {
+    const app = fastify();
+    app.setErrorHandler(errorHandler);
+    await app.register(positionsRouter);
+    const response = await app.inject({
+      method: "GET",
+      url: `/wallets/${wallet}/positions`,
+    });
+    expect(response.statusCode).toBe(200);
+    const body = JSON.parse(response.body);
+    return body.data.exposures.find(
+      (row: { marketId: string }) => row.marketId === "market-1"
+    ).lockedCollateral;
+  };
+
+  it("adds buy-side CLOB cost and subtracts sell-side CLOB cost (price x quantity)", async () => {
+    mockPrisma.trade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b1",
+        sellOrderId: "s1",
+        buyerAddress: wallet,
+        sellerAddress: other,
+        price: { toString: () => "0.60000000" },
+        quantity: 10,
+      },
+      {
+        marketId: "market-1",
+        buyOrderId: "b2",
+        sellOrderId: "s2",
+        buyerAddress: other,
+        sellerAddress: wallet,
+        price: { toString: () => "0.50000000" },
+        quantity: 4,
+      },
+    ]);
+
+    // 0.60 * 10 - 0.50 * 4 = 4.00
+    expect(await getMarket1Collateral()).toBe("4.00000000");
+  });
+
+  it("counts indexed (on-chain) trades according to the wallet's side", async () => {
+    mockPrisma.indexedTrade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b3",
+        sellOrderId: "s3",
+        direction: "buy",
+        traderAddress: wallet,
+        counterpartyAddress: other,
+        priceRaw: "6000000", // 0.6 at 1e7 scale
+        quantityRaw: "10",
+      },
+      {
+        // Wallet is the counterparty to a buy, so it is the seller.
+        marketId: "market-1",
+        buyOrderId: "b4",
+        sellOrderId: "s4",
+        direction: "buy",
+        traderAddress: other,
+        counterpartyAddress: wallet,
+        priceRaw: "5000000", // 0.5 at 1e7 scale
+        quantityRaw: "4",
+      },
+    ]);
+
+    // 0.60 * 10 - 0.50 * 4 = 4.00
+    expect(await getMarket1Collateral()).toBe("4.00000000");
+  });
+
+  it("counts a trade present in both CLOB and indexed sources only once", async () => {
+    mockPrisma.trade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b1",
+        sellOrderId: "s1",
+        buyerAddress: wallet,
+        sellerAddress: other,
+        price: { toString: () => "0.60000000" },
+        quantity: 10,
+      },
+    ]);
+    mockPrisma.indexedTrade.findMany.mockResolvedValueOnce([
+      {
+        marketId: "market-1",
+        buyOrderId: "b1",
+        sellOrderId: "s1",
+        direction: "buy",
+        traderAddress: wallet,
+        counterpartyAddress: other,
+        priceRaw: "6000000",
+        quantityRaw: "10",
+      },
+    ]);
+
+    // Same buyOrderId:sellOrderId key: the CLOB record wins, no double count.
+    expect(await getMarket1Collateral()).toBe("6.00000000");
+  });
+});
+
+describe("computeUnrealizedPnl (#1676)", () => {
+  it("returns null when the position cannot be priced", () => {
+    expect(computeUnrealizedPnl(50, 10, "25.50000000", null)).toBeNull();
+  });
+
+  it("marks YES shares at the YES price and NO shares at (1 - YES price)", () => {
+    // markValue = 50 * 0.6 + 10 * 0.4 = 34; pnl = 34 - 25.5
+    expect(computeUnrealizedPnl(50, 10, "25.50000000", 0.6)).toBe("8.50000000");
+    // NO-only: 10 * (1 - 0.25) = 7.5; pnl = 7.5 - 3
+    expect(computeUnrealizedPnl(0, 10, "3.00000000", 0.25)).toBe("4.50000000");
+  });
+
+  it("subtracts lockedCollateral and preserves the sign of a loss", () => {
+    // markValue = 100 * 0.5 = 50; pnl = 50 - 60
+    expect(computeUnrealizedPnl(100, 0, "60.00000000", 0.5)).toBe(
+      "-10.00000000"
+    );
+  });
+});
   });
 });

@@ -97,3 +97,47 @@ describe("HorizonCacheService", () => {
     expect(typeof result?.fetchedAt).toBe("number");
   });
 });
+
+describe("loadCacheTtl (via HORIZON_ACCOUNT_TTL)", () => {
+  const original = process.env.HORIZON_CACHE_TTL_SECONDS;
+
+  async function loadTtl(): Promise<number> {
+    vi.resetModules();
+    const mod = await import("./horizonCache.js");
+    return mod.HORIZON_ACCOUNT_TTL;
+  }
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.HORIZON_CACHE_TTL_SECONDS;
+    else process.env.HORIZON_CACHE_TTL_SECONDS = original;
+  });
+
+  it("defaults to 30 seconds when unset or empty", async () => {
+    delete process.env.HORIZON_CACHE_TTL_SECONDS;
+    expect(await loadTtl()).toBe(30);
+    process.env.HORIZON_CACHE_TTL_SECONDS = "";
+    expect(await loadTtl()).toBe(30);
+  });
+
+  it("honours a configured value such as 5", async () => {
+    process.env.HORIZON_CACHE_TTL_SECONDS = "5";
+    expect(await loadTtl()).toBe(5);
+  });
+
+  it("accepts the range boundaries 1 and 3600", async () => {
+    process.env.HORIZON_CACHE_TTL_SECONDS = "1";
+    expect(await loadTtl()).toBe(1);
+    process.env.HORIZON_CACHE_TTL_SECONDS = "3600";
+    expect(await loadTtl()).toBe(3600);
+  });
+
+  it.each(["0", "-5", "3601", "abc"])(
+    "throws for out-of-range or non-numeric value %j",
+    async (value) => {
+      process.env.HORIZON_CACHE_TTL_SECONDS = value;
+      await expect(loadTtl()).rejects.toThrow(
+        /HORIZON_CACHE_TTL_SECONDS must be an integer between 1 and 3600/
+      );
+    }
+  );
+});

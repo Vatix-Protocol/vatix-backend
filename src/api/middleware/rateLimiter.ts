@@ -35,6 +35,11 @@ export interface RateLimiterConfig {
 // In-memory fallback for tests (cleared via clearRateLimitStores)
 const stores = new Map<string, Map<string, WindowEntry>>();
 
+/**
+ * Return the in-memory counter map for a rate limiter tier, creating an empty
+ * one on first use. Keys are IP addresses; values are window entries.
+ * Used only by the non-production fallback when Redis is unavailable.
+ */
 function getStore(tier: string): Map<string, WindowEntry> {
   let store = stores.get(tier);
   if (!store) {
@@ -56,7 +61,12 @@ export function getRateLimitStoreSize(tier: string): number {
 
 /** Remove all entries whose window has already reset from every tier (legacy, unused). */
 export function sweepExpiredRateLimitEntries(): void {
-  // No longer needed with Redis-backed implementation
+  const now = Date.now();
+  for (const store of stores.values()) {
+    for (const [ip, entry] of store) {
+      if (now >= entry.resetAt) store.delete(ip);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -80,7 +90,7 @@ function extractIp(request: FastifyRequest): string {
  *   RateLimit-Remaining — requests still available in the current window
  *   RateLimit-Reset     — Unix timestamp (seconds) when the window resets
  */
-function setQuotaHeaders(
+export function setQuotaHeaders(
   reply: FastifyReply,
   limit: number,
   remaining: number,

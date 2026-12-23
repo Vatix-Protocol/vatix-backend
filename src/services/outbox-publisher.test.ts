@@ -27,7 +27,11 @@ vi.mock("./metrics.js", () => {
   };
 });
 
-import { backoffMs, publishOutboxRow } from "./outbox-publisher.js";
+import {
+  backoffMs,
+  buildSettlementPayload,
+  publishOutboxRow,
+} from "./outbox-publisher.js";
 import type { SettlementJob } from "./settlement-queue.js";
 
 const BASE_BACKOFF_MS = 1_000;
@@ -54,6 +58,33 @@ function makePrisma() {
     updateMany,
   };
 }
+
+describe("buildSettlementPayload", () => {
+  const trade = {
+    id: "trade-1",
+    marketId: "market-1",
+    outcome: "YES",
+    buyOrderId: "buy-1",
+    sellOrderId: "sell-1",
+    buyerAddress: "0xbuyer",
+    sellerAddress: "0xseller",
+    price: 0.5,
+    quantity: 10,
+    timestamp: 1_700_000_000_000,
+  };
+
+  it("maps trade fields into a SettlementJob, renaming id to tradeId", () => {
+    expect(buildSettlementPayload(trade)).toEqual(payload);
+  });
+
+  it("does not leak extra trade fields into the payload", () => {
+    const result = buildSettlementPayload({
+      ...trade,
+      extra: "ignored",
+    } as typeof trade);
+    expect(Object.keys(result).sort()).toEqual(Object.keys(payload).sort());
+  });
+});
 
 describe("backoffMs", () => {
   afterEach(() => {
@@ -210,6 +241,35 @@ describe("publishOutboxRow", () => {
       where: { tradeId: "trade-1", status: { not: "PUBLISHED" } },
       data: { status: "PUBLISHED", publishedAt: new Date() },
     });
+  });
+
+  it("is idempotent on tradeId: a duplicate call re-enqueues at worst and never regresses a PUBLISHED row", async () => {
+    enqueueMock.mockResolvedValue(undefined);
+    // Second call finds the row already PUBLISHED by the racing caller.
+    const { prisma, updateMany } = makePrisma();
+    updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const row = { tradeId: "trade-1", payload, attempts: 0 };
+
+    const first = await publishOutboxRow(prisma, row);
+    const second = await publishOutboxRow(prisma, row);
+
+    expect(first).toBe("published");
+    expect(second).toBe("published");
+    // At worst the job is enqueued twice (the consumer dedupes on tradeId).
+    expect(enqueueMock).toHaveBeenCalledTimes(2);
+    expect(enqueueMock).toHaveBeenNthCalledWith(1, payload);
+    expect(enqueueMock).toHaveBeenNthCalledWith(2, payload);
+    // Both updates are keyed on tradeId (no outbox row id) and guarded so a
+    // PUBLISHED row is never rewritten.
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    for (const [args] of updateMany.mock.calls) {
+      expect(args).toEqual({
+        where: { tradeId: "trade-1", status: { not: "PUBLISHED" } },
+        data: { status: "PUBLISHED", publishedAt: new Date() },
+      });
+    }
   });
 
   it("schedules the next attempt using the backoff delay on failure", async () => {

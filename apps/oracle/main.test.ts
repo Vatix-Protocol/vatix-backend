@@ -414,3 +414,65 @@ describe("createOverlapGuardedPoll", () => {
     await inFlight;
   });
 });
+
+describe("createOverlapGuardedPoll documented behavior", () => {
+  const makeLogger = () => ({
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  });
+  type GuardLogger = Parameters<typeof createOverlapGuardedPoll>[1];
+
+  it("skips an overlapping invocation, logs a warning, and runs again once the cycle ends", async () => {
+    let release: () => void = () => {};
+    const pollFn = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          })
+      )
+      .mockResolvedValue(undefined);
+    const logger = makeLogger();
+
+    const guarded = createOverlapGuardedPoll(
+      pollFn,
+      logger as unknown as GuardLogger
+    );
+    const inFlight = guarded();
+    await guarded();
+
+    expect(pollFn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+
+    release();
+    await inFlight;
+
+    await guarded();
+    expect(pollFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("catches and logs pollFn errors without throwing, and keeps polling afterwards", async () => {
+    const pollFn = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("provider down"))
+      .mockResolvedValue(undefined);
+    const logger = makeLogger();
+
+    const guarded = createOverlapGuardedPoll(
+      pollFn,
+      logger as unknown as GuardLogger
+    );
+
+    await expect(guarded()).resolves.toBeUndefined();
+    expect(logger.error).toHaveBeenCalledWith("Poll cycle failed", {
+      error: "provider down",
+    });
+
+    await guarded();
+    expect(pollFn).toHaveBeenCalledTimes(2);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+});

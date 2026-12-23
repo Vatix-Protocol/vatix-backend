@@ -49,7 +49,7 @@ function resolveCode(error: FastifyError | Error): string {
  * clients. Only AppError subclasses (and explicitly handled classes) qualify;
  * arbitrary upstream messages (Prisma, Stellar SDK, etc.) must not leak.
  */
-function isSafeToExpose(error: FastifyError | Error): boolean {
+export function isSafeToExpose(error: FastifyError | Error): boolean {
   return error instanceof AppError || error instanceof MarketTransitionError;
 }
 
