@@ -1,36 +1,38 @@
 /**
- * Pins the documented behaviour of `wait` in `retry-utils.ts`:
- * "Wait for a specified duration."
+ * Pins the documented behavior of `isRetryableError`: it classifies an error
+ * as retryable (transient) unless it is a non-transient client failure
+ * (4xx / bad request / invalid), as stated in the module header and the
+ * function's inline comments.
  */
+import { describe, it, expect } from "vitest";
+import { isRetryableError } from "./retry-utils.js";
 
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { wait } from "./retry-utils.js";
-
-describe("wait (documented: waits for a specified duration)", () => {
-  afterEach(() => {
-    vi.useRealTimers();
+describe("isRetryableError (documented behavior)", () => {
+  it("treats transient failures as retryable", () => {
+    expect(isRetryableError(new Error("Network timeout"))).toBe(true);
+    expect(isRetryableError(new Error("ECONNRESET"))).toBe(true);
+    expect(isRetryableError(new Error("HTTP 500 Internal Server Error"))).toBe(
+      true
+    );
+    expect(isRetryableError(new Error("HTTP 503 Service Unavailable"))).toBe(
+      true
+    );
   });
 
-  it("does not resolve before the specified duration has elapsed", async () => {
-    vi.useFakeTimers();
-    let resolved = false;
-    const promise = wait(500).then(() => {
-      resolved = true;
-    });
-
-    await vi.advanceTimersByTimeAsync(499);
-    expect(resolved).toBe(false);
-
-    await vi.advanceTimersByTimeAsync(1);
-    await promise;
-    expect(resolved).toBe(true);
+  it("treats non-Error values as retryable", () => {
+    expect(isRetryableError("Something went wrong")).toBe(true);
+    expect(isRetryableError(undefined)).toBe(true);
   });
 
-  it("resolves once the specified duration has elapsed", async () => {
-    vi.useFakeTimers();
-    const promise = wait(1_000);
+  it("treats 4xx client errors as non-retryable (failure path)", () => {
+    expect(isRetryableError(new Error("HTTP 400 Bad Request"))).toBe(false);
+    expect(isRetryableError(new Error("HTTP 401 Unauthorized"))).toBe(false);
+    expect(isRetryableError(new Error("HTTP 403 Forbidden"))).toBe(false);
+    expect(isRetryableError(new Error("HTTP 404 Not Found"))).toBe(false);
+  });
 
-    await vi.advanceTimersByTimeAsync(1_000);
-    await expect(promise).resolves.toBeUndefined();
+  it("matches client-error markers case-insensitively", () => {
+    expect(isRetryableError(new Error("BAD REQUEST"))).toBe(false);
+    expect(isRetryableError(new Error("Invalid configuration"))).toBe(false);
   });
 });
