@@ -8,6 +8,7 @@ import {
   clearRateLimitStores,
   sweepExpiredRateLimitEntries,
   getRateLimitStoreSize,
+  setQuotaHeaders,
 } from "./rateLimiter.js";
 
 // ---------------------------------------------------------------------------
@@ -223,6 +224,41 @@ describe("writeLimiter", () => {
 // ---------------------------------------------------------------------------
 // Quota-visibility headers (RateLimit-Limit / Remaining / Reset)
 // ---------------------------------------------------------------------------
+
+describe("setQuotaHeaders", () => {
+  function fakeReply() {
+    const headers: Record<string, string> = {};
+    const reply: any = {
+      header(name: string, value: string) {
+        headers[name] = value;
+        return reply;
+      },
+    };
+    return { reply, headers };
+  }
+
+  it("sets RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset", () => {
+    const { reply, headers } = fakeReply();
+    setQuotaHeaders(reply, 100, 42, 1_700_000_000_000);
+    expect(headers).toEqual({
+      "RateLimit-Limit": "100",
+      "RateLimit-Remaining": "42",
+      "RateLimit-Reset": "1700000000",
+    });
+  });
+
+  it("expresses RateLimit-Reset in Unix seconds, rounded up", () => {
+    const { reply, headers } = fakeReply();
+    setQuotaHeaders(reply, 10, 5, 1_700_000_000_001);
+    expect(headers["RateLimit-Reset"]).toBe("1700000001");
+  });
+
+  it("clamps a negative RateLimit-Remaining to 0", () => {
+    const { reply, headers } = fakeReply();
+    setQuotaHeaders(reply, 10, -3, 1_700_000_000_000);
+    expect(headers["RateLimit-Remaining"]).toBe("0");
+  });
+});
 
 describe("quota headers", () => {
   afterEach(() => {
@@ -668,5 +704,60 @@ describe("distributed rate limiting (Redis-backed)", () => {
     // (actual behavior depends on Redis being configured or mocked)
 
     await s.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// clearRateLimitStores — "Clear all rate limit counters" (tests only)
+// ---------------------------------------------------------------------------
+
+describe("clearRateLimitStores", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    clearRateLimitStores();
+  });
+
+  it("clears the counters of every tier", async () => {
+    vi.stubEnv("RATE_LIMIT_MAX", "5");
+    vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+    vi.stubEnv("RATE_LIMIT_HEAVY_MAX", "5");
+    vi.stubEnv("RATE_LIMIT_HEAVY_WINDOW_MS", "60000");
+
+    const s = Fastify({ logger: false });
+    s.get("/g", { onRequest: [rateLimiter] }, async () => ({ ok: true }));
+    s.get("/h", { onRequest: [heavyReadLimiter] }, async () => ({ ok: true }));
+
+    await s.inject({ method: "GET", url: "/g" });
+    await s.inject({ method: "GET", url: "/h" });
+    expect(getRateLimitStoreSize("global")).toBe(1);
+    expect(getRateLimitStoreSize("heavy-read")).toBe(1);
+
+    clearRateLimitStores();
+
+    expect(getRateLimitStoreSize("global")).toBe(0);
+    expect(getRateLimitStoreSize("heavy-read")).toBe(0);
+    await s.close();
+  });
+
+  it("lets a rate-limited client through again after clearing", async () => {
+    vi.stubEnv("RATE_LIMIT_MAX", "2");
+    vi.stubEnv("RATE_LIMIT_WINDOW_MS", "60000");
+
+    const s = buildServer(rateLimiter);
+    await exhaust(s, 2);
+    const blocked = await s.inject({ method: "GET", url: "/test" });
+    expect(blocked.statusCode).toBe(429);
+
+    clearRateLimitStores();
+
+    const allowed = await s.inject({ method: "GET", url: "/test" });
+    expect(allowed.statusCode).toBe(200);
+    await s.close();
+  });
+
+  it("is safe to call when there are no counters", () => {
+    clearRateLimitStores();
+    expect(() => clearRateLimitStores()).not.toThrow();
+    expect(getRateLimitStoreSize("global")).toBe(0);
   });
 });

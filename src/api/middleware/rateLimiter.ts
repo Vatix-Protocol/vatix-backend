@@ -56,7 +56,12 @@ export function getRateLimitStoreSize(tier: string): number {
 
 /** Remove all entries whose window has already reset from every tier (legacy, unused). */
 export function sweepExpiredRateLimitEntries(): void {
-  // No longer needed with Redis-backed implementation
+  const now = Date.now();
+  for (const store of stores.values()) {
+    for (const [ip, entry] of store) {
+      if (now >= entry.resetAt) store.delete(ip);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -80,7 +85,7 @@ function extractIp(request: FastifyRequest): string {
  *   RateLimit-Remaining — requests still available in the current window
  *   RateLimit-Reset     — Unix timestamp (seconds) when the window resets
  */
-function setQuotaHeaders(
+export function setQuotaHeaders(
   reply: FastifyReply,
   limit: number,
   remaining: number,
