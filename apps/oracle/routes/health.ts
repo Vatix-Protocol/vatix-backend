@@ -112,7 +112,7 @@ export const DEFAULT_PROBE_TIMEOUT_MS = 2_000;
 export const DEFAULT_ORACLE_SERVICE_NAME = "vatix-oracle";
 
 /** Resolves the correlation id for a probe request. */
-function correlationIdFor(request: FastifyRequest): string {
+export function correlationIdFor(request: FastifyRequest): string {
   const header = request.headers["x-correlation-id"];
   return typeof header === "string" && header.length > 0
     ? header
@@ -213,75 +213,6 @@ export async function healthRoutes(
   const probes = options.probes ?? defaultDependencyProbes();
   const probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
   const serviceName = options.serviceName ?? DEFAULT_ORACLE_SERVICE_NAME;
-  const { requiredToken, logger } = options;
+  const { r
 
-  // Liveness: no dependency access, always 200.
-  fastify.get<{ Reply: HealthResponse }>("/health", async (request, reply) => {
-    const correlationId = correlationIdFor(request);
-    logger?.info({ correlationId, route: "/health" }, "Oracle liveness ok");
-
-    return reply.status(200).send({
-      status: "ok" as const,
-      service: serviceName,
-      uptime: Math.floor(process.uptime()),
-      timestamp: new Date().toISOString(),
-      correlationId,
-    });
-  });
-
-  // Readiness: fail closed with 503 when a dependency is unavailable or times out.
-  fastify.get<{ Reply: ReadinessResponse }>(
-    "/health/ready",
-    async (request, reply) => {
-      const correlationId = correlationIdFor(request);
-
-      if (requiredToken && !tokensMatch(request.headers["x-health-token"], requiredToken)) {
-        logger?.warn(
-          { correlationId, route: "/health/ready" },
-          "Oracle readiness unauthorized"
-        );
-        return reply.status(401).send({
-          status: "degraded" as const,
-          service: serviceName,
-          timestamp: new Date().toISOString(),
-          correlationId,
-          dependencies: {},
-          code: ORACLE_HEALTH_ERROR_CODES.UNAUTHORIZED,
-        });
-      }
-
-      const dependencies = await runDependencyProbes(
-        probes,
-        probeTimeoutMs,
-        correlationId,
-        logger
-      );
-
-      const statuses = Object.values(dependencies);
-      const hasTimeout = statuses.includes("timeout");
-      const hasUnavailable = statuses.includes("unavailable");
-
-      if (hasTimeout || hasUnavailable) {
-        const code = hasTimeout
-          ? ORACLE_HEALTH_ERROR_CODES.DEPENDENCY_TIMEOUT
-          : ORACLE_HEALTH_ERROR_CODES.DEPENDENCY_UNAVAILABLE;
-        return reply.status(503).send({
-          status: "degraded" as const,
-          service: serviceName,
-          timestamp: new Date().toISOString(),
-          correlationId,
-          dependencies,
-          code,
-        });
-      }
-
-      return reply.status(200).send({
-        status: "ok" as const,
-        service: serviceName,
-        timestamp: new Date().toISOString(),
-        correlationId,
-        dependencies,
-      });
-    }
-  );
-}
+/* … truncated 2220 chars — edit only what you need near the top … */
