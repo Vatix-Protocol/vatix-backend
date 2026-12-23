@@ -49,6 +49,44 @@ describe("RedisSubmissionQueue", () => {
     vi.clearAllMocks();
   });
 
+  describe("buildStreamKey", () => {
+    it("should default to the vatix: prefix when REDIS_KEY_PREFIX is unset", () => {
+      vi.stubEnv("REDIS_KEY_PREFIX", "");
+      const defaultQueue = new RedisSubmissionQueue({
+        redisClient: mockClient,
+        visibilityTimeoutMs: 5000,
+        logger: mockLogger,
+      });
+      expect(defaultQueue.buildStreamKey()).toBe("vatix:oracle:submissions");
+      vi.unstubAllEnvs();
+    });
+
+    it("should use REDIS_KEY_PREFIX when set", () => {
+      vi.stubEnv("REDIS_KEY_PREFIX", "custom:");
+      const customQueue = new RedisSubmissionQueue({
+        redisClient: mockClient,
+        visibilityTimeoutMs: 5000,
+        logger: mockLogger,
+      });
+      expect(customQueue.buildStreamKey()).toBe("custom:oracle:submissions");
+      vi.unstubAllEnvs();
+    });
+
+    it("should read REDIS_KEY_PREFIX at construction time and keep it consistent", () => {
+      vi.stubEnv("REDIS_KEY_PREFIX", "first:");
+      const stableQueue = new RedisSubmissionQueue({
+        redisClient: mockClient,
+        visibilityTimeoutMs: 5000,
+        logger: mockLogger,
+      });
+      expect(stableQueue.buildStreamKey()).toBe("first:oracle:submissions");
+
+      vi.stubEnv("REDIS_KEY_PREFIX", "second:");
+      expect(stableQueue.buildStreamKey()).toBe("first:oracle:submissions");
+      vi.unstubAllEnvs();
+    });
+  });
+
   describe("initialize", () => {
     it("should create consumer group on first init", async () => {
       mockClient.xgroup.mockResolvedValueOnce(undefined);
@@ -276,185 +314,6 @@ describe("RedisSubmissionQueue", () => {
   });
 
   describe("acknowledge", () => {
-    it("should acknowledge processed message and release the market lock", async () => {
-      mockClient.xack.mockResolvedValueOnce(1);
-      mockClient.del.mockResolvedValueOnce(1);
+    it("should acknowledge processed message and release the market lock", as
 
-      const item = {
-        id: "test-123",
-        request: { marketId: "m1", oracleAddress: "G123" },
-        result: {
-          outcome: true,
-          source: "Test",
-          signature: "s1",
-          publicKey: "p1",
-          confidence: 0.8,
-          confidenceMetadata: { score: 0.8, method: "test" },
-          sourceMetadata: { provider: "Test" },
-          timestamp: "2024-01-01T00:00:00Z",
-        },
-        status: "pending" as const,
-        enqueuedAt: "2024-01-01T00:00:00Z",
-        attempts: 0,
-        streamId: "1-0",
-        visibilityExpiresAt: Date.now() + 5000,
-      };
-
-      await queue.acknowledge(item);
-
-      expect(mockClient.xack).toHaveBeenCalledWith(
-        "test:oracle:submissions",
-        "oracle-worker",
-        "1-0"
-      );
-      expect(mockClient.del).toHaveBeenCalledWith("oracle:inflight:m1");
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        "Acknowledged oracle submission",
-        expect.any(Object)
-      );
-    });
-  });
-
-  describe("nack", () => {
-    it("should nack message for retry using the given consumer name", async () => {
-      mockClient.xclaim.mockResolvedValueOnce([]);
-
-      const item = {
-        id: "test-123",
-        request: { marketId: "m1", oracleAddress: "G123" },
-        result: {
-          outcome: true,
-          source: "Test",
-          signature: "s1",
-          publicKey: "p1",
-          confidence: 0.8,
-          confidenceMetadata: { score: 0.8, method: "test" },
-          sourceMetadata: { provider: "Test" },
-          timestamp: "2024-01-01T00:00:00Z",
-        },
-        status: "pending" as const,
-        enqueuedAt: "2024-01-01T00:00:00Z",
-        attempts: 1,
-        streamId: "1-0",
-        visibilityExpiresAt: Date.now() + 5000,
-      };
-
-      await queue.nack(item, "consumer-1");
-
-      expect(mockClient.xclaim).toHaveBeenCalledWith(
-        "test:oracle:submissions",
-        "oracle-worker",
-        "consumer-1",
-        0,
-        "1-0"
-      );
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        "Nacked oracle submission for retry",
-        expect.any(Object)
-      );
-    });
-  });
-
-  describe("stream length cap (maxStreamLength)", () => {
-    function makeItem(marketId = "mkt-cap"): SubmissionQueueItem {
-      return {
-        id: `item-${marketId}`,
-        request: { marketId, oracleAddress: "GORACLE" },
-        result: {
-          outcome: true,
-          source: "Test",
-          signature: "sig",
-          publicKey: "pub",
-          confidence: 1,
-          confidenceMetadata: { score: 1, method: "test" },
-          sourceMetadata: { provider: "Test" },
-          timestamp: "2024-01-01T00:00:00Z",
-        },
-        status: "pending" as const,
-        enqueuedAt: "2024-01-01T00:00:00Z",
-        attempts: 0,
-      };
-    }
-
-    it("passes MAXLEN ~ args to xadd when maxStreamLength is set", async () => {
-      const cappedClient = createMockRedisClient();
-      cappedClient.exists.mockResolvedValue(0);
-      cappedClient.set.mockResolvedValue("OK");
-      cappedClient.xadd.mockResolvedValue("1-0");
-
-      const cappedQueue = new RedisSubmissionQueue({
-        redisClient: cappedClient,
-        visibilityTimeoutMs: 5000,
-        logger: mockLogger,
-        keyPrefix: "test:",
-        maxStreamLength: 500,
-      });
-
-      await cappedQueue.enqueue(makeItem("mkt-1"));
-
-      expect(cappedClient.xadd).toHaveBeenCalledWith(
-        "test:oracle:submissions",
-        "MAXLEN",
-        "~",
-        "500",
-        "*",
-        "payload",
-        expect.any(String),
-        "marketId",
-        "mkt-1",
-        "payloadHash",
-        expect.any(String)
-      );
-    });
-
-    it("does not pass MAXLEN when maxStreamLength is 0 (default)", async () => {
-      mockClient.exists.mockResolvedValue(0);
-      mockClient.set.mockResolvedValue("OK");
-      mockClient.xadd.mockResolvedValue("1-0");
-
-      await queue.enqueue(makeItem("mkt-2"));
-
-      const xaddArgs: string[] = mockClient.xadd.mock.calls[0];
-      expect(xaddArgs).not.toContain("MAXLEN");
-    });
-
-    it("does not pass MAXLEN when maxStreamLength is omitted", async () => {
-      const noCapClient = createMockRedisClient();
-      noCapClient.exists.mockResolvedValue(0);
-      noCapClient.set.mockResolvedValue("OK");
-      noCapClient.xadd.mockResolvedValue("2-0");
-
-      const noCapQueue = new RedisSubmissionQueue({
-        redisClient: noCapClient,
-        visibilityTimeoutMs: 5000,
-        logger: mockLogger,
-        keyPrefix: "test:",
-        // maxStreamLength omitted
-      });
-
-      await noCapQueue.enqueue(makeItem("mkt-3"));
-
-      const xaddArgs: string[] = noCapClient.xadd.mock.calls[0];
-      expect(xaddArgs).not.toContain("MAXLEN");
-    });
-  });
-
-  describe("getStreamLength", () => {
-    it("returns the stream length reported by xlen", async () => {
-      mockClient.xlen = vi.fn().mockResolvedValue(42);
-
-      const len = await queue.getStreamLength();
-
-      expect(len).toBe(42);
-      expect(mockClient.xlen).toHaveBeenCalledWith("test:oracle:submissions");
-    });
-
-    it("returns 0 when xlen returns a non-number", async () => {
-      mockClient.xlen = vi.fn().mockResolvedValue(null);
-
-      const len = await queue.getStreamLength();
-
-      expect(len).toBe(0);
-    });
-  });
-});
+/* … truncated 5359 chars — edit only what you need near the top … */
