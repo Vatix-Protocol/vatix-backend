@@ -27,7 +27,11 @@ vi.mock("./metrics.js", () => {
   };
 });
 
-import { backoffMs, publishOutboxRow } from "./outbox-publisher.js";
+import {
+  backoffMs,
+  buildSettlementPayload,
+  publishOutboxRow,
+} from "./outbox-publisher.js";
 import type { SettlementJob } from "./settlement-queue.js";
 
 const BASE_BACKOFF_MS = 1_000;
@@ -54,6 +58,33 @@ function makePrisma() {
     updateMany,
   };
 }
+
+describe("buildSettlementPayload", () => {
+  const trade = {
+    id: "trade-1",
+    marketId: "market-1",
+    outcome: "YES",
+    buyOrderId: "buy-1",
+    sellOrderId: "sell-1",
+    buyerAddress: "0xbuyer",
+    sellerAddress: "0xseller",
+    price: 0.5,
+    quantity: 10,
+    timestamp: 1_700_000_000_000,
+  };
+
+  it("maps trade fields into a SettlementJob, renaming id to tradeId", () => {
+    expect(buildSettlementPayload(trade)).toEqual(payload);
+  });
+
+  it("does not leak extra trade fields into the payload", () => {
+    const result = buildSettlementPayload({
+      ...trade,
+      extra: "ignored",
+    } as typeof trade);
+    expect(Object.keys(result).sort()).toEqual(Object.keys(payload).sort());
+  });
+});
 
 describe("backoffMs", () => {
   afterEach(() => {
