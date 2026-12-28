@@ -171,6 +171,170 @@ describe("checkOnChainStatus", () => {
   });
 });
 
+describe("claimSubmissionIntent", () => {
+  let prisma: {
+    oracleReport: {
+      upsert: ReturnType<typeof vi.fn>;
+    };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma = {
+      oracleReport: {
+        upsert: vi.fn(),
+      },
+    };
+  });
+
+  it("upserts on the (marketId, payloadHash) unique constraint so retries reuse one row", async () => {
+    const payload = { marketId: "market-1", outcome: true, timestamp: "t1" };
+    const payloadHash = computePayloadHash(payload);
+    const existingRow = {
+      marketId: "market-1",
+      payloadHash,
+      status: "PENDING",
+      attempts: 1,
+    };
+    prisma.oracleReport.upsert.mockResolvedValue(existingRow);
+
+    const first = await claimSubmissionIntent(
+      prisma as any,
+      "market-1",
+      payloadHash,
+      mockLogger
+    );
+    const second = await claimSubmissionIntent(
+      prisma as any,
+      "market-1",
+      payloadHash,
+      mockLogger
+    );
+
+    expect(first).toBe(existingRow);
+    expect(second).toBe(existingRow);
+    expect(prisma.oracleReport.upsert).toHaveBeenCalledTimes(2);
+    for (const call of prisma.oracleReport.upsert.mock.calls) {
+      expect(call[0]).toEqual(
+        expect.objectContaining({
+          where: {
+            marketId_payloadHash: { marketId: "market-1", payloadHash },
+          },
+        })
+      );
+    }
+  });
+});
+
+describe("recordBroadcast", () => {
+  let prisma: {
+    oracleReport: {
+      update: ReturnType<typeof vi.fn>;
+    };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma = {
+      oracleReport: {
+        update: vi.fn(),
+      },
+    };
+  });
+
+  it("persists the broadcast tx hash immediately after sendTransaction returns, before confirmation polling", async () => {
+    const txHash = "tx-hash-123";
+    const updatedRow = {
+      marketId: "market-1",
+      payloadHash: "payload-hash-1",
+      txHash,
+      status: "BROADCAST",
+      broadcastAt: new Date(),
+    };
+    prisma.oracleReport.update.mockResolvedValue(updatedRow);
+
+    const result = await recordBroadcast(
+      prisma as any,
+      "market-1",
+      "payload-hash-1",
+      txHash,
+      mockLogger
+    );
+
+    expect(result).toBe(updatedRow);
+    expect(prisma.oracleReport.update).toHaveBeenCalledTimes(1);
+    expect(prisma.oracleReport.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          marketId_payloadHash: {
+            marketId: "market-1",
+            payloadHash: "payload-hash-1",
+          },
+        },
+        data: expect.objectContaining({
+          txHash,
+          status: "BROADCAST",
+          broadcastAt: expect.any(Date),
+        }),
+      })
+    );
+  });
+});
+
+describe("recordConfirmed", () => {
+  let prisma: {
+    oracleReport: {
+      update: ReturnType<typeof vi.fn>;
+    };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma = {
+      oracleReport: {
+        update: vi.fn(),
+      },
+    };
+  });
+
+  it("marks the submission confirmed on-chain and records confirmation latency", async () => {
+    const broadcastAt = new Date(Date.now() - 1500);
+    const confirmedRow = {
+      marketId: "market-1",
+      payloadHash: "payload-hash-1",
+      status: "CONFIRMED",
+      broadcastAt,
+      confirmedAt: new Date(),
+    };
+    prisma.oracleReport.update.mockResolvedValue(confirmedRow);
+
+    const result = await recordConfirmed(
+      prisma as any,
+      "market-1",
+      "payload-hash-1",
+      mockLogger
+    );
+
+    expect(result).toBe(confirmedRow);
+    expect(prisma.oracleReport.update).toHaveBeenCalledTimes(1);
+    expect(prisma.oracleReport.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          marketId_payloadHash: {
+            marketId: "market-1",
+            payloadHash: "payload-hash-1",
+          },
+        },
+        data: expect.objectContaining({
+          status: "CONFIRMED",
+          confirmedAt: expect.any(Date),
+        }),
+      })
+    );
+    expect(oracleSubmissionConfirmationLatency).toHaveBeenCalled();
+  });
+});
+
 describe("reconcileInFlightSubmissions", () => {
   let prisma: {
     oracleReport: {
@@ -490,5 +654,61 @@ describe("oracle report state-machine writers (#949)", () => {
         },
       })
     );
+  });
+});
+
+describe("resetForRetry", () => {
+  let prisma: {
+    oracleReport: {
+      update: ReturnType<typeof vi.fn>;
+    };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma = {
+      oracleReport: {
+        update: vi.fn().mockResolvedValue({}),
+      },
+    };
+  });
+
+  it("clears a submission's broadcast state back to PENDING so a fresh tx can be built and sent", async () => {
+    await resetForRetry(prisma as any, "market-1", "hash1", mockLogger);
+
+    expect(prisma.oracleReport.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          marketId_payloadHash: { marketId: "market-1", payloadHash: "hash1" },
+        },
+        data: expect.objectContaining({
+          status: "PENDING",
+          txHash: null,
+          broadcastAt: null,
+        }),
+      })
+    );
+  });
+
+  it("is only safe once non-inclusion is definite — NOT_FOUND within the timebound stays AMBIGUOUS and must not be reset", async () => {
+    const server = {
+      getTransaction: vi.fn().mockResolvedValue({ status: "NOT_FOUND" }),
+    };
+    const broadcastAt = new Date(); // within the 30s timebound — ambiguous
+
+    await expect(
+      checkOnChainStatus(server as any, "hash1", broadcastAt)
+    ).resolves.toBe("AMBIGUOUS");
+  });
+
+  it("is safe once the previous tx's timebound has expired network-wide (NOT_FOUND is then FAILED)", async () => {
+    const server = {
+      getTransaction: vi.fn().mockResolvedValue({ status: "NOT_FOUND" }),
+    };
+    const broadcastAt = new Date(Date.now() - 5 * 60 * 1000); // timebound expired
+
+    await expect(
+      checkOnChainStatus(server as any, "hash1", broadcastAt)
+    ).resolves.toBe("FAILED");
   });
 });
