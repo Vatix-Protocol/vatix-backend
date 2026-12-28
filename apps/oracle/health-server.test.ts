@@ -103,6 +103,13 @@ describe("isLoopbackHost", () => {
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("0.0.0.0")).toBe(false);
   });
+
+  it("rejects non-loopback and malformed hosts", () => {
+    expect(isLoopbackHost("192.168.1.10")).toBe(false);
+    expect(isLoopbackHost("example.com")).toBe(false);
+    expect(isLoopbackHost("")).toBe(false);
+    expect(isLoopbackHost("not a valid host")).toBe(false);
+  });
 });
 
 describe("isValidBindHost (#1716)", () => {
@@ -133,6 +140,28 @@ describe("isValidBindHost (#1716)", () => {
 describe("startHealthServer (#1116)", () => {
   it("does not start a server when the feature is disabled", async () => {
     await expect(startHealthServer({}, {})).resolves.toBeUndefined();
+  });
+
+  it("starts the health server when ORACLE_HEALTH_PORT is configured", async () => {
+    const port = await getAvailablePort();
+    const server = await startHealthServer(
+      { probes: [] },
+      {
+        ORACLE_HEALTH_PORT: String(port),
+        ORACLE_HEALTH_HOST: "127.0.0.1",
+      }
+    );
+
+    try {
+      expect(server).toBeDefined();
+      const response = await server?.app.inject({
+        method: "GET",
+        url: "/health/ready",
+      });
+      expect(response?.statusCode).toBe(200);
+    } finally {
+      await server?.close();
+    }
   });
 
   it("prefers an explicitly supplied token over the environment token", async () => {
