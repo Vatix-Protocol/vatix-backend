@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
-import { loadOracleConfig } from "./oracle-config.js";
+import { loadOracleConfig, parseLogLevel } from "./oracle-config.js";
 
 describe("oracle-config", () => {
   beforeEach(() => {
@@ -40,6 +40,23 @@ describe("oracle-config", () => {
 
   it("throws on invalid log level", () => {
     expect(() => loadOracleConfig({ ORACLE_LOG_LEVEL: "invalid" })).toThrow();
+  });
+
+  describe("parseLogLevel (#1714)", () => {
+    it("defaults to info when unset", () => {
+      expect(parseLogLevel(undefined)).toBe("info");
+    });
+
+    it("accepts valid log levels", () => {
+      expect(parseLogLevel("debug")).toBe("debug");
+      expect(parseLogLevel("info")).toBe("info");
+      expect(parseLogLevel("warn")).toBe("warn");
+      expect(parseLogLevel("error")).toBe("error");
+    });
+
+    it("throws on an invalid log level", () => {
+      expect(() => parseLogLevel("invalid")).toThrow();
+    });
   });
 
   describe("minConfidenceThreshold (#991)", () => {
