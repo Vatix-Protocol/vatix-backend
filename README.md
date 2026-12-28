@@ -306,3 +306,6 @@ governance, and probe safety invariants.
 
 <!-- handsoff-issue-1568 -->
 - #1568: Add a test that the submission queue rejects an unknown status
+
+<!-- handsoff-issue-1736 -->
+- #1736: Hold liveRoutes in apps/workers/src/routes/live.ts to its documented behavior
