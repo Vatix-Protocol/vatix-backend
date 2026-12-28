@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
-import { loadOracleConfig, parseBoundedInt } from "./oracle-config.js";
+import { loadOracleConfig, parseBoundedInt, parseBoundedFloat } from "./oracle-config.js";
 
 describe("oracle-config", () => {
   beforeEach(() => {
@@ -58,6 +58,27 @@ describe("oracle-config", () => {
     it("fails closed when out of bounds", () => {
       expect(() => parseBoundedInt("-1", 0, 100, "TEST_VAR")).toThrow();
       expect(() => parseBoundedInt("101", 0, 100, "TEST_VAR")).toThrow();
+    });
+  });
+
+  describe("parseBoundedFloat (#1713)", () => {
+    it("parses a valid bounded float in (0, max]", () => {
+      expect(parseBoundedFloat("0.5", 1, "TEST_VAR")).toBe(0.5);
+      expect(parseBoundedFloat("1", 1, "TEST_VAR")).toBe(1);
+      expect(parseBoundedFloat("0.001", 1, "TEST_VAR")).toBe(0.001);
+    });
+
+    it("fails closed on present-but-invalid values", () => {
+      expect(() => parseBoundedFloat("invalid", 1, "TEST_VAR")).toThrow();
+      expect(() => parseBoundedFloat("", 1, "TEST_VAR")).toThrow();
+      expect(() => parseBoundedFloat("NaN", 1, "TEST_VAR")).toThrow();
+      expect(() => parseBoundedFloat("Infinity", 1, "TEST_VAR")).toThrow();
+    });
+
+    it("fails closed when out of bounds", () => {
+      expect(() => parseBoundedFloat("0", 1, "TEST_VAR")).toThrow();
+      expect(() => parseBoundedFloat("-0.5", 1, "TEST_VAR")).toThrow();
+      expect(() => parseBoundedFloat("1.5", 1, "TEST_VAR")).toThrow();
     });
   });
 
