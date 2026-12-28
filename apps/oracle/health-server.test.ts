@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import {
   resolveHealthServerOptions,
   isLoopbackHost,
+  isValidBindHost,
   startHealthServer,
 } from "./health-server.js";
 
@@ -108,6 +109,31 @@ describe("isLoopbackHost", () => {
     expect(isLoopbackHost("example.com")).toBe(false);
     expect(isLoopbackHost("")).toBe(false);
     expect(isLoopbackHost("not a valid host")).toBe(false);
+  });
+});
+
+describe("isValidBindHost (#1716)", () => {
+  it("accepts syntactically valid IPv4 and IPv6 addresses", () => {
+    expect(isValidBindHost("127.0.0.1")).toBe(true);
+    expect(isValidBindHost("0.0.0.0")).toBe(true);
+    expect(isValidBindHost("::1")).toBe(true);
+    expect(isValidBindHost("::")).toBe(true);
+  });
+
+  it("accepts syntactically valid DNS hostnames", () => {
+    expect(isValidBindHost("localhost")).toBe(true);
+    expect(isValidBindHost("oracle.internal")).toBe(true);
+    expect(isValidBindHost("health-1.example.com")).toBe(true);
+  });
+
+  it("rejects malformed IP addresses and invalid hostnames", () => {
+    expect(isValidBindHost("")).toBe(false);
+    expect(isValidBindHost("   ")).toBe(false);
+    expect(isValidBindHost("999.999.999.999")).toBe(false);
+    expect(isValidBindHost("not a valid host")).toBe(false);
+    expect(isValidBindHost("-bad.example.com")).toBe(false);
+    expect(isValidBindHost("bad-.example.com")).toBe(false);
+    expect(isValidBindHost("bad_host.example.com")).toBe(false);
   });
 });
 

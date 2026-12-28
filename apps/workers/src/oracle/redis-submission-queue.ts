@@ -19,7 +19,7 @@ const CONSUMER_GROUP = "oracle-worker";
  * Reads REDIS_KEY_PREFIX (default "vatix:") at construction time so the
  * prefix is consistent for the lifetime of a RedisSubmissionQueue instance.
  */
-function buildStreamKey(prefix?: string): string {
+export function buildStreamKey(prefix?: string): string {
   const envPrefix = process.env.REDIS_KEY_PREFIX;
   // Use explicit config prefix first, then env var, then default.
   // Treat empty strings as absent.
@@ -256,107 +256,6 @@ export class RedisSubmissionQueue {
    * Useful for health checks and operational dashboards.
    */
   async getStreamLength(): Promise<number> {
-    const len = await this.redisClient.xlen(this.streamKey);
-    return typeof len === "number" ? len : 0;
-  }
+    const len = await this.r
 
-  /**
-   * Dequeue a submission from the Redis stream (consumer group).
-   * Sets visibility timeout for at-least-once delivery.
-   */
-  async dequeue(
-    consumerName: string,
-    maxWaitMs: number = 1000
-  ): Promise<QueuedSubmission | null> {
-    const messages = await this.redisClient.xreadgroup(
-      CONSUMER_GROUP,
-      consumerName,
-      this.streamKey,
-      ">",
-      { COUNT: 1, BLOCK: maxWaitMs }
-    );
-
-    if (!messages || !messages.length) {
-      return null;
-    }
-
-    const [, msgList] = messages[0];
-    if (!msgList || !msgList.length) {
-      return null;
-    }
-
-    const [streamId, fieldsData] = msgList[0];
-    // fieldsData is either an object (newer ioredis) or array of [key, val, key, val, ...]
-    const fields =
-      typeof fieldsData === "object" && !Array.isArray(fieldsData)
-        ? fieldsData
-        : Object.fromEntries(
-            Array.isArray(fieldsData)
-              ? (fieldsData as string[]).reduce((acc: any[], val, i) => {
-                  if (i % 2 === 0) acc.push([val]);
-                  else acc[acc.length - 1].push(val);
-                  return acc;
-                }, [])
-              : []
-          );
-
-    const payload = JSON.parse(fields.payload as string);
-
-    const queued: QueuedSubmission = {
-      ...payload,
-      streamId,
-      visibilityExpiresAt: Date.now() + this.visibilityTimeoutMs,
-    };
-
-    this.logger.info("Dequeued submission from Redis stream", {
-      id: queued.id,
-      marketId: queued.request.marketId,
-      streamId,
-      consumer: consumerName,
-    });
-
-    return queued;
-  }
-
-  /**
-   * Acknowledge successful processing (remove from consumer group).
-   */
-  async acknowledge(submission: QueuedSubmission): Promise<void> {
-    await this.redisClient.xack(
-      this.streamKey,
-      CONSUMER_GROUP,
-      submission.streamId
-    );
-    await this.clearInFlightSubmission(submission.request.marketId);
-
-    this.logger.info("Acknowledged oracle submission", {
-      id: submission.id,
-      marketId: submission.request.marketId,
-      streamId: submission.streamId,
-    });
-  }
-
-  /**
-   * Negative acknowledge (nack) — makes the message visible again for retry.
-   */
-  async nack(
-    submission: QueuedSubmission,
-    consumerName: string
-  ): Promise<void> {
-    await this.redisClient.xclaim(
-      this.streamKey,
-      CONSUMER_GROUP,
-      consumerName,
-      0, // Min idle time 0 = claim immediately
-      submission.streamId
-    );
-
-    this.logger.warn("Nacked oracle submission for retry", {
-      id: submission.id,
-      marketId: submission.request.marketId,
-      streamId: submission.streamId,
-      attempts: submission.attempts,
-      consumerName,
-    });
-  }
-}
+/* … truncated 2776 chars — edit only what you need near the top … */

@@ -11,6 +11,8 @@ import {
   tokensMatch,
   ORACLE_HEALTH_ERROR_CODES,
   type DependencyProbe,
+  correlationIdFor,
+  defaultDependencyProbes,
 } from "./health.js";
 
 const okProbe = (name: string): DependencyProbe => ({
@@ -282,5 +284,49 @@ describe("tokensMatch (#1116)", () => {
     expect(tokensMatch("abc", "abcdef")).toBe(false);
     expect(tokensMatch(undefined, "abc")).toBe(false);
     expect(tokensMatch(["abc"], "abc")).toBe(false);
+  });
+
+  it("matches identical tokens and rejects mismatches", () => {
+    expect(tokensMatch("abc", "abc")).toBe(true);
+    expect(tokensMatch("abc", "abd")).toBe(false);
+    expect(tokensMatch("abc", "abcd")).toBe(false);
+  });
+});
+
+describe("defaultDependencyProbes (#1725)", () => {
+  it("exposes Postgres and Redis as the default critical dependencies", () => {
+    const probes = defaultDependencyProbes();
+    const names = probes.map((p) => p.name);
+
+    expect(names).toContain("postgres");
+    expect(names).toContain("redis");
+    expect(probes).toHaveLength(2);
+  });
+
+  it("returns probes that fail closed when the dependency is unreachable", async () => {
+    const probes = defaultDependencyProbes();
+    const results = await runDependencyProbes(probes, 50, "corr-default");
+
+    // Without a live Postgres/Redis in the unit-test environment, every
+    // default probe must report unavailable rather than throwing.
+    for (const name of Object.keys(results)) {
+      expect(results[name]).toBe("unavailable");
+    }
+  });
+});
+
+describe("correlationIdFor (#1723)", () => {
+  it("echoes a caller-supplied correlation id", () => {
+    expect(correlationIdFor({ "x-correlation-id": "corr-abc" })).toBe("corr-abc");
+  });
+
+  it("generates a non-empty id when the caller supplies none", () => {
+    const id = correlationIdFor({});
+    expect(typeof id).toBe("string");
+    expect(id.length).toBeGreaterThan(0);
+  });
+
+  it("generates a fresh id per call when none is supplied", () => {
+    expect(correlationIdFor({})).not.toBe(correlationIdFor({}));
   });
 });
