@@ -116,6 +116,28 @@ describe("startHealthServer (#1116)", () => {
     await expect(startHealthServer({}, {})).resolves.toBeUndefined();
   });
 
+  it("starts the health server when ORACLE_HEALTH_PORT is configured", async () => {
+    const port = await getAvailablePort();
+    const server = await startHealthServer(
+      { probes: [] },
+      {
+        ORACLE_HEALTH_PORT: String(port),
+        ORACLE_HEALTH_HOST: "127.0.0.1",
+      }
+    );
+
+    try {
+      expect(server).toBeDefined();
+      const response = await server?.app.inject({
+        method: "GET",
+        url: "/health/ready",
+      });
+      expect(response?.statusCode).toBe(200);
+    } finally {
+      await server?.close();
+    }
+  });
+
   it("prefers an explicitly supplied token over the environment token", async () => {
     const port = await getAvailablePort();
     const server = await startHealthServer(
