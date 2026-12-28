@@ -309,3 +309,6 @@ governance, and probe safety invariants.
 
 <!-- handsoff-issue-1736 -->
 - #1736: Hold liveRoutes in apps/workers/src/routes/live.ts to its documented behavior
+
+<!-- handsoff-issue-1717 -->
+- #1717: Hold resolveHealthServerOptions in apps/oracle/health-server.ts to its documented behavior

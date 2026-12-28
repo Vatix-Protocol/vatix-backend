@@ -112,7 +112,7 @@ export const DEFAULT_PROBE_TIMEOUT_MS = 2_000;
 export const DEFAULT_ORACLE_SERVICE_NAME = "vatix-oracle";
 
 /** Resolves the correlation id for a probe request. */
-function correlationIdFor(request: FastifyRequest): string {
+export function correlationIdFor(request: FastifyRequest): string {
   const header = request.headers["x-correlation-id"];
   return typeof header === "string" && header.length > 0
     ? header

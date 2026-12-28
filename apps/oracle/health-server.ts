@@ -27,7 +27,7 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 /** Whether a value is a syntactically valid IP address or DNS hostname. */
-function isValidBindHost(host: string): boolean {
+export function isValidBindHost(host: string): boolean {
   if (isIP(host) !== 0) {
     return true;
   }
